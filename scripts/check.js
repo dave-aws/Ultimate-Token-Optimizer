@@ -50,6 +50,13 @@ const m = require('../hooks/memory');
 assert.strictEqual(m.signature('cd app && FOO=1 npx jest --watch'), 'npx jest');
 assert.strictEqual(m.errorKey('Exit code 1\nloading\nError: Cannot find module C:\\a\\b.js line 12'), 'Error: Cannot find module <path> line N');
 assert(m.errorKey('Exit code 1\nError: bad token=ghp_abcdefghijklmnopqrstuvwxyz123').includes('[redacted]'), 'secrets redacted');
+assert(m.errorKey('Exit code 1\n    throw err;\n(Use `node --trace-uncaught ...` to show where the exception was thrown)\nTypeError: x is not a function').startsWith('TypeError'), 'error line beats a hint that mentions one');
+assert(m.errorKey('Traceback (most recent call last):\n  File "a.py", line 3\nValueError: bad input').startsWith('ValueError'), 'python: the exception line, not the traceback header');
+for (const c of ["cat > q.js <<'EOF'\nx\nEOF", 'cd a && node -e "x()"', "python3 -c 'x'", 'pwsh -Command Get-Thing', 'bash -c "x"']) assert(m.oneOff(c), `one-off: ${c}`);
+for (const c of ['npm test', 'node scripts/check.js', 'python -m pytest', 'git push']) assert(!m.oneOff(c), `not one-off: ${c}`);
+assert.strictEqual(m.describeFix({ command: 'npm test\n  --ci', files: [] }), 'ran `npm test --ci`', 'fix shown on one line');
+assert.strictEqual(m.describeFix({ command: "cat > a <<'EOF'\nb\nEOF", files: [] }), 'retried', 'heredoc fix not shown');
+assert(m.describeFix({ command: `npm run ${'x'.repeat(300)}`, files: [] }).length < 130, 'long fix capped');
 
 assert.strictEqual(fail('npm test', 'Exit code 1\nError: Cannot find module express'), '', 'first failure: nothing to recall');
 edit('package.json');
@@ -77,6 +84,47 @@ const say = (p) => ctx(hook('prompt-tick.js', JSON.stringify({ prompt: p, cwd: p
 assert(say('/uto learn run migrations before tests').includes('Saved lesson'));
 assert(say('/uto lessons').includes('run migrations before tests'));
 assert(m.digest(proj).includes('run migrations before tests'), 'manual lessons show at start');
+
+// One-off scripts are not recorded, and ones stored by older versions are dropped on load.
+const heredoc = "cd x && cat > q.js <<'EOF'\nconst a = 1;\nEOF\nnode q.js";
+fail(heredoc, 'Exit code 1\nError: boom');
+assert.strictEqual(fail(heredoc, 'Exit code 1\nError: boom'), '', 'heredoc failure: nothing recalled');
+assert(!m.list(proj).includes('<<'), 'heredoc failure not stored');
+{
+  const db = m.load(proj);
+  db.lessons.push({ sig: 'cat >', cmd: heredoc, error: 'Error: boom', fix: { command: heredoc, files: [] }, count: 3, first: 0, last: 0 });
+  fs.writeFileSync(m.storeFile(proj), JSON.stringify(db));
+  assert(!m.load(proj).lessons.some((l) => l.sig === 'cat >'), 'old heredoc lessons dropped on load');
+  assert(!m.digest(proj).includes('cat >'), 'old heredoc lessons not in the digest');
+}
+
+// A store that can't be parsed is never overwritten with an empty one while it may be mid-write;
+// once it is clearly old damage, it is kept as .bad and replaced.
+{
+  const f = m.storeFile(proj), good = fs.readFileSync(f, 'utf8');
+  fs.writeFileSync(f, '{"lessons": [');
+  const db = m.load(proj);
+  assert(db.readOnly, 'fresh unparseable store is read-only');
+  m.save(proj, db);
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), '{"lessons": [', 'read-only store not overwritten');
+  const old = new Date(Date.now() - 60000);
+  fs.utimesSync(f, old, old);
+  assert(!m.load(proj).readOnly && fs.existsSync(`${f}.bad`), 'old damage backed up and replaced');
+  fs.writeFileSync(f, good);
+}
+
+// Parallel hooks (parallel tool calls) must never wipe or corrupt the store.
+{
+  const proj2 = path.join(tmp, 'proj2');
+  fs.mkdirSync(proj2);
+  const runs = Array.from({ length: 20 }, (_, i) => JSON.stringify({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', cwd: proj2, tool_input: { command: `npm run t${i}` }, error: `Error: e${i}` }));
+  const par = `const {spawn}=require('child_process');Promise.all(${JSON.stringify(runs)}.map((inp)=>new Promise((ok)=>{const p=spawn(process.execPath,[${JSON.stringify(path.join(__dirname, '..', 'hooks', 'memory.js'))}]);p.on('exit',ok);p.stdin.end(inp);})))`;
+  execFileSync('node', ['-e', par], { env });
+  const stored = JSON.parse(fs.readFileSync(m.storeFile(proj2), 'utf8'));
+  assert(stored.lessons.length > 0, 'parallel writes keep a valid store');
+  assert(!fs.readdirSync(path.dirname(m.storeFile(proj2))).some((n) => n.endsWith('.tmp')), 'no temp files left behind');
+}
+
 assert(say('/uto forget all').includes('Forgot'));
 assert(say('/uto lessons').includes('No lessons'));
 

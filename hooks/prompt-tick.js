@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Per-turn reminder (one line), context-size nudge, and "/uto <mode>" switch handling.
-const { MODES, readMode, setMode, rules, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP } = require('./rules');
+const { MODES, readMode, setMode, writeAtomic, rules, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP } = require('./rules');
 const emit = require('./emit');
 const fs = require('fs');
 const path = require('path');
@@ -14,7 +14,7 @@ const nudgeFile = path.join(dataDir, '.uto-nudge');
 function tick() {
   let n = 0;
   try { n = parseInt(fs.readFileSync(counterFile, 'utf8'), 10) || 0; } catch { /* first turn */ }
-  try { fs.writeFileSync(counterFile, String(n + 1)); } catch { /* fail open */ }
+  try { writeAtomic(counterFile, String(n + 1)); } catch { /* fail open */ }
   return n;
 }
 
@@ -47,7 +47,7 @@ function nudge(input) {
   let last = { session: '', at: 0 };
   try { last = JSON.parse(fs.readFileSync(nudgeFile, 'utf8')); } catch { /* none yet */ }
   if (last.session === input.session_id && ctx < last.at + NUDGE_STEP) return '';
-  fs.writeFileSync(nudgeFile, JSON.stringify({ session: input.session_id, at: ctx }));
+  writeAtomic(nudgeFile, JSON.stringify({ session: input.session_id, at: ctx }));
   return `UTO: context is ~${Math.round(ctx / 1000)}k tokens and every call re-reads all of it. In one line at the end of your answer, suggest /compact (same task) or /clear (new task).`;
 }
 

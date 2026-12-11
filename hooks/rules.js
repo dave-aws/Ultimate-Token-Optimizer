@@ -15,9 +15,26 @@ function readMode() {
   } catch { return 'full'; }
 }
 
+// Write to a temp file, then rename it into place, so a concurrent reader never sees a half-written
+// file. Parallel tool calls run several hooks at once. Windows can refuse the rename while another
+// process has the target open, so retry briefly, then throw (every caller fails open).
+function writeAtomic(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, data);
+  for (let i = 0; ; i++) {
+    try { return fs.renameSync(tmp, file); } catch (e) {
+      if (i >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) {
+        try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+        throw e;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (i + 1));
+    }
+  }
+}
+
 function setMode(m) {
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(modeFile, m);
+  writeAtomic(modeFile, m);
 }
 
 const VOICE = {
@@ -57,4 +74,4 @@ const SUBAGENT = 'UTO: terse output. Return only the conclusion plus file:line r
 const REMIND_EVERY = 4, COMPACT_AT = 150000, NUDGE_STEP = 50000;
 const reminder = (mode) => `UTO:${mode}. Concise output, complete and verified work, no redundant reads.`;
 
-module.exports = { MODES, readMode, setMode, rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP };
+module.exports = { MODES, readMode, setMode, writeAtomic, rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP };

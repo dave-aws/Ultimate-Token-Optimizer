@@ -6,6 +6,8 @@ This repo is a Claude Code plugin (`ultimate-token-optimizer`) with no build ste
 
 ## Commands
 - `node scripts/check.js`: the self-check (rule-block budget, mode switching, fail-open). Run it after any hook or rule change.
+- `node scripts/version-check.js origin/master`: fails when shipped files changed without a version bump in `.claude-plugin/plugin.json`. CI runs it on PRs. Add a `CHANGELOG.md` entry with each bump.
+- Write state files with `writeAtomic()` from `rules.js`, never `fs.writeFileSync`: parallel tool calls run hooks concurrently.
 - `node hooks/session-start.js`: prints the injected rule block.
 - `node scripts/startup-audit.js`: read-only audit of startup tokens per plugin.
 - `node scripts/estimate.js [dir] [--json]`: replays `~/.claude/projects/**/*.jsonl` and estimates savings. Read-only.
