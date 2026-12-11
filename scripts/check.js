@@ -9,6 +9,7 @@ const { execFileSync } = require('child_process');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uto-'));
 // Isolated config dir with no overlapping plugins, so the budget check is stable.
 const env = { ...process.env, CLAUDE_PLUGIN_DATA: tmp, CLAUDE_CONFIG_DIR: tmp };
+process.env.CLAUDE_PLUGIN_DATA = tmp; // in-process require()s too, never the real ~/.claude
 const hook = (f, input = '') => execFileSync('node', [path.join(__dirname, '..', 'hooks', f)], { env, input }).toString();
 const ctx = (out) => (out ? JSON.parse(out).hookSpecificOutput.additionalContext : '');
 
@@ -36,6 +37,48 @@ assert(!said(90000).includes('context is'), 'no nudge under 150k');
 assert(said(160000).includes('context is ~160k'), 'nudge past 150k');
 assert(!said(180000).includes('context is'), 'no repeat within +50k');
 assert(said(215000).includes('context is ~215k'), 'nudge again after +50k');
+
+// Error memory: fail -> edit -> pass records a fix; the same failure later gets the fix back.
+const proj = path.join(tmp, 'proj');
+fs.mkdirSync(proj);
+const mem = (event, tool, extra) => hook('memory.js', JSON.stringify({ hook_event_name: event, tool_name: tool, cwd: proj, session_id: 's1', ...extra }));
+const fail = (cmd, error) => mem('PostToolUseFailure', 'Bash', { tool_input: { command: cmd }, error });
+const pass = (cmd) => mem('PostToolUse', 'Bash', { tool_input: { command: cmd }, tool_response: { stdout: 'ok', stderr: '' } });
+const edit = (file) => mem('PostToolUse', 'Edit', { tool_input: { file_path: path.join(proj, file) } });
+const pre = (cmd) => mem('PreToolUse', 'Bash', { tool_input: { command: cmd } });
+const m = require('../hooks/memory');
+assert.strictEqual(m.signature('cd app && FOO=1 npx jest --watch'), 'npx jest');
+assert.strictEqual(m.errorKey('Exit code 1\nloading\nError: Cannot find module C:\\a\\b.js line 12'), 'Error: Cannot find module <path> line N');
+assert(m.errorKey('Exit code 1\nError: bad token=ghp_abcdefghijklmnopqrstuvwxyz123').includes('[redacted]'), 'secrets redacted');
+
+assert.strictEqual(fail('npm test', 'Exit code 1\nError: Cannot find module express'), '', 'first failure: nothing to recall');
+edit('package.json');
+assert.strictEqual(pass('npm test'), '', 'success is silent');
+const recall = ctx(fail('npm test -- --ci', 'Exit code 1\nError: Cannot find module express'));
+assert(recall.includes('Last fix') && recall.includes('package.json'), 'same failure recalls the fix');
+pass('npm test');
+assert(m.digest(proj).includes('KNOWN PITFALLS') && m.digest(proj).includes('package.json'), 'pitfalls digest');
+
+// Pre-deploy check: deny push when the last check failed or files changed since it passed.
+assert.strictEqual(pre('git push'), '', 'tests passed, nothing edited since: push allowed');
+edit('src.js');
+assert(JSON.parse(pre('git push origin main')).hookSpecificOutput.permissionDecision === 'deny', 'stale check blocks push');
+assert.strictEqual(pre('git push # uto:ship'), '', 'uto:ship overrides');
+edit('README.md');
+pass('npm test');
+edit('docs.md');
+assert.strictEqual(pre('git push'), '', 'doc edits do not make checks stale');
+fail('npm test', 'Exit code 1\nFAIL src.test.js');
+assert(JSON.parse(pre('npm publish')).hookSpecificOutput.permissionDecisionReason.includes('failed'), 'failed check blocks publish');
+assert.strictEqual(pre('git status'), '', 'non-deploy commands untouched');
+
+// Memory commands, handled without the model.
+const say = (p) => ctx(hook('prompt-tick.js', JSON.stringify({ prompt: p, cwd: proj })));
+assert(say('/uto learn run migrations before tests').includes('Saved lesson'));
+assert(say('/uto lessons').includes('run migrations before tests'));
+assert(m.digest(proj).includes('run migrations before tests'), 'manual lessons show at start');
+assert(say('/uto forget all').includes('Forgot'));
+assert(say('/uto lessons').includes('No lessons'));
 
 // Bash output trimming
 const { compress } = require('../hooks/trim-bash');

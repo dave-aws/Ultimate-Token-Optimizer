@@ -12,6 +12,12 @@ const os = require('os');
 const path = require('path');
 const { trimResult } = require('../hooks/trim-bash');
 const { rules, SUBAGENT } = require('../hooks/rules');
+// Replay error memory into a throwaway store, never the real one.
+const memDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uto-est-'));
+process.env.CLAUDE_PLUGIN_DATA = memDir;
+process.on('exit', () => fs.rmSync(memDir, { recursive: true, force: true }));
+const mem = require('../hooks/memory');
+const SHELL = /^(Bash|PowerShell)$/, EDITS = /^(Edit|Write|MultiEdit|NotebookEdit)$/;
 
 const tok = (chars) => chars / 4;
 // Measured hook output of caveman 5.1.0 + ponytail 5 (see README "The numbers").
@@ -78,6 +84,32 @@ function session(file) {
     }
   }
 
+  // Error memory replay, in log order, through the same code the hooks run.
+  const tools = new Map();
+  let failures = 0, repeats = 0, recalled = 0, deployBlocked = 0;
+  for (const o of recs) {
+    const content = Array.isArray(o.message?.content) ? o.message.content : [];
+    if (o.type === 'assistant') {
+      for (const b of content.filter((x) => x.type === 'tool_use')) {
+        tools.set(b.id, b);
+        if (SHELL.test(b.name) && mem.deployCheck({ cwd: o.cwd, tool_input: b.input })) deployBlocked++;
+        if (EDITS.test(b.name)) mem.onEdit({ cwd: o.cwd, tool_input: b.input });
+      }
+    } else if (o.type === 'user') {
+      for (const b of content.filter((x) => x.type === 'tool_result')) {
+        const t = tools.get(b.tool_use_id);
+        if (!t || !SHELL.test(t.name)) continue;
+        if (b.is_error) {
+          const text = typeof b.content === 'string' ? b.content : (b.content || []).map((c) => c.text || '').join('\n');
+          failures++;
+          const note = mem.onFailure({ cwd: o.cwd, tool_input: t.input, error: text });
+          if (note) repeats++;
+          if (note.includes('Last fix')) recalled++;
+        } else mem.onSuccess({ cwd: o.cwd, tool_input: t.input });
+      }
+    }
+  }
+
   const calls = events.filter((e) => e.kind === 'call').length;
   // Calls until the next compaction: after /compact, old output is summarized away and no longer re-read.
   let left = 0;
@@ -106,18 +138,20 @@ function session(file) {
     reminderReads,
     subagentSaved: (OLD.subagent - NEW.subagent) * subagents, // lower bound: counted once per spawn
     bigCalls, bigInput,
+    failures, repeats, recalled, deployBlocked,
   };
 }
 
 const sessions = [];
-for (const f of walk(root)) {
+// Oldest first, so error memory builds up in the order it would have.
+for (const f of [...walk(root)].sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs)) {
   const s = session(f);
   if (s.calls > 0) sessions.push(s);
 }
 if (!sessions.length) { console.log(`No sessions with API calls found under ${root}`); process.exit(0); }
 
 const sum = (k) => sessions.reduce((a, s) => a + s[k], 0);
-const T = Object.fromEntries(['calls', 'prompts', 'subagents', 'shells', 'trimmed', 'input', 'output', 'trimSaved', 'trimReads', 'startReads', 'reminderReads', 'subagentSaved', 'bigCalls', 'bigInput'].map((k) => [k, sum(k)]));
+const T = Object.fromEntries(['calls', 'prompts', 'subagents', 'shells', 'trimmed', 'input', 'output', 'trimSaved', 'trimReads', 'startReads', 'reminderReads', 'subagentSaved', 'bigCalls', 'bigInput', 'failures', 'repeats', 'recalled', 'deployBlocked'].map((k) => [k, sum(k)]));
 const vsStack = T.trimReads + T.startReads + T.reminderReads + T.subagentSaved;
 // Against no token plugin at all, UTO's own rules are a cost: its block is re-read every call.
 const utoCost = NEW.start * T.calls + sessions.reduce((a, s) => a + NEW.perPrompt * s.prompts * s.calls / 2, 0) + NEW.subagent * T.subagents;
@@ -133,6 +167,7 @@ const report = {
   trimmingTokensRemoved: Math.round(T.trimSaved), trimmingReadsAvoided: Math.round(T.trimReads),
   vsCavemanPonytail: Math.round(vsStack), vsNoPlugin: Math.round(vsNothing),
   callsOver150k: T.bigCalls, inputInCallsOver150k: T.bigInput,
+  shellFailures: T.failures, repeatFailures: T.repeats, knownFixRecalled: T.recalled, deploysBlocked: T.deployBlocked,
 };
 if (asJson) { console.log(JSON.stringify(report, null, 2)); process.exit(0); }
 
@@ -152,6 +187,11 @@ Estimated input tokens saved
     rule block ${fmt(T.startReads)} · reminders ${fmt(T.reminderReads)} · subagents ${fmt(T.subagentSaved)} · trimming ${fmt(T.trimReads)}
   vs no token plugin:     ${fmt(vsNothing)}  (${pct(vsNothing)} of input)
     trimming ${fmt(T.trimReads)} minus UTO's own rules ${fmt(utoCost)}
+
+Error memory (replayed oldest session first)
+  ${fmt(T.failures)} shell commands failed; ${fmt(T.repeats)} were repeats of an earlier failure in the same project.
+  ${fmt(T.recalled)} times, a fix was already known and would have been handed to Claude straight away.
+  ${fmt(T.deployBlocked)} deploy/push commands would have been stopped for a stale or failing check.
 
 Big contexts (where the /compact nudge fires)
   ${fmt(T.bigCalls)} of ${fmt(T.calls)} calls ran with 150k+ tokens of context: ${pct(T.bigInput)} of all input.

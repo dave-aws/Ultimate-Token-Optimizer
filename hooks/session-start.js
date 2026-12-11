@@ -18,7 +18,9 @@ try {
   if (mode !== 'off') {
     const dup = overlaps();
     const note = dup.length ? `\nNOTE: ${dup.join(', ')} also enabled and inject overlapping rules. Mention once: "/uto audit" to trim.` : '';
-    require('./emit')('SessionStart', rules(mode) + note);
+    let pitfalls = '';
+    try { pitfalls = require('./memory').digest(process.cwd()); } catch { /* fail open */ }
+    require('./emit')('SessionStart', rules(mode) + note + (pitfalls ? `\n${pitfalls}` : ''));
   }
 } catch { /* fail open */ }
 process.exit(0);

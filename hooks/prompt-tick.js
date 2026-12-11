@@ -65,6 +65,17 @@ process.stdin.on('end', () => {
       setMode(want);
       // Re-inject full rules on a level change so the new voice applies at once.
       emit('UserPromptSubmit', want === 'off' ? 'UTO off. Respond normally.' : rules(want));
+    } else if (/^\/(?:ultimate-token-optimizer:)?uto\s+(lessons|learn|forget)\b/i.test(prompt)) {
+      // Memory commands run here, with no model work: the result goes in as context to relay.
+      const mem = require('./memory');
+      const [, cmd, rest] = prompt.match(/uto\s+(lessons|learn|forget)\b\s*(.*)$/is);
+      const c = cmd.toLowerCase(), cwd = input.cwd || process.cwd();
+      let msg;
+      if (c === 'learn' && rest.trim()) { mem.learn(cwd, rest.trim()); msg = `Saved lesson: "${rest.trim()}". It will show at the start of future sessions in this project.`; }
+      else if (c === 'learn') msg = 'Usage: /uto learn <what to remember>';
+      else if (c === 'forget') { const n = mem.forget(cwd, rest.trim() || 'x'); msg = n ? `Forgot ${n} lesson(s).` : 'Usage: /uto forget <number|all>. See /uto lessons for numbers.'; }
+      else msg = mem.list(cwd);
+      emit('UserPromptSubmit', `UTO memory command handled. Show the user this, verbatim, and nothing else:\n${msg}`);
     } else if (/^(stop uto|normal mode)$/i.test(prompt)) {
       setMode('off');
       emit('UserPromptSubmit', 'UTO off. Respond normally.');

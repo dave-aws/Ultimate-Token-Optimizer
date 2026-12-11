@@ -5,7 +5,7 @@
 <br><br>
 
 [![check](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml/badge.svg)](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml)
-![version](https://img.shields.io/badge/version-0.4.0-d48a2c?style=flat-square)
+![version](https://img.shields.io/badge/version-0.5.0-d48a2c?style=flat-square)
 ![dependencies](https://img.shields.io/badge/dependencies-0-6a83c4?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-6a83c4?style=flat-square)
 
@@ -58,6 +58,12 @@ It also strips colour codes, collapses progress bars and folds repeated lines. I
 
 **It tells you when the conversation has got too big.** Every message you send makes Claude re-read the entire conversation so far. Once that passes about 150k tokens, Claude mentions, once, that it's a good moment to `/compact` (same task) or `/clear` (new task). On my machine, three quarters of all tokens were spent in conversations that were already that big, so this is the nudge that matters most.
 
+**It remembers what broke, and what fixed it.** When a command fails, UTO notes the command and the error line, with paths and numbers blurred out so the same problem matches next time. If the same command later passes, it records what changed: a different command, or the files edited in between. Next time the same error shows up, Claude gets the old fix straight away instead of debugging from scratch. The lessons that came up most also show at the start of each new session in that project, as a short "known pitfalls" list. Anything that looks like a password or API key is removed before it's saved.
+
+**It won't let a broken build ship.** Before `git push`, `npm publish`, `vercel`, `fly deploy`, `terraform apply` and similar commands, UTO checks whether your tests or build have passed since the last code change. If they haven't, or the last run failed, it stops the command and asks Claude to run the check first. A failed deploy usually costs far more tokens to clean up than a test run does. Editing docs doesn't count as a code change. If you really want to ship anyway, tell Claude and it will add `# uto:ship` to the command.
+
+**You can teach it things.** `/uto learn always run migrations before the tests` saves a note for this project, and it shows up at the start of every future session there. `/uto lessons` lists what it knows, and `/uto forget 3` or `/uto forget all` cleans up. These commands are handled before Claude reads your message, so they cost almost no tokens.
+
 **It stays quiet the rest of the time.** The style reminder goes out every 4th prompt instead of every prompt, and subagents get three lines of instructions instead of a whole rulebook.
 
 **It shows what's bloating your setup.** `/uto audit` lists your plugins by how many tokens each one loads before you type. `/uto estimate` replays your own past sessions and tells you what UTO would have saved. Both only read; neither changes anything.
@@ -81,6 +87,8 @@ A few things surprised me:
 - **Input is almost everything.** Output was only 0.5% of my tokens. Shorter answers are nice to read, but the real cost is the conversation being re-sent on every call.
 - **Small things repeat.** Trimming 69k tokens of shell output saved about 5.4 million tokens, because each trimmed line would have been re-read by every later call until the next `/compact`.
 - **The biggest win is behavioural.** 75% of my input went into conversations that were already huge. Compacting earlier would beat every other trick here. That's why the nudge exists.
+
+I also replayed every failed command in those logs through the error memory: 31 failures, and only 1 was a repeat of an earlier one. So on my short history, the memory would barely have kicked in. That's expected. It pays off over weeks in the same project, when the same missing dependency or the same flaky test comes back. I'd rather tell you that than make up a number.
 
 Your numbers will be different. Run `/uto estimate` and see.
 
@@ -126,6 +134,9 @@ It doesn't measure shorter answers or smaller diffs. For those, caveman and pony
 | `/uto off` | Turns it off. `stop uto` and `normal mode` work too. |
 | `/uto status` | Shows the current mode, and whether token-optimizer is running. |
 | `/uto audit` | Lists your plugins by the tokens each one loads at start-up. |
+| `/uto lessons` | Lists what UTO has learned about this project. |
+| `/uto learn <note>` | Saves a note that shows at the start of future sessions here. |
+| `/uto forget <n|all>` | Removes one lesson, or all of them. |
 | `/uto estimate` | Replays your past sessions and estimates the savings. |
 | `/uto gain` | Opens token-optimizer's savings dashboard. |
 
@@ -157,6 +168,22 @@ It shouldn't. The rules are about *how* Claude writes, not how much it thinks. S
 </details>
 
 <details>
+<summary><b>Can the deploy check get in my way?</b></summary>
+<br>
+
+It only steps in when it has seen a test or build command in this project, and that command either failed last time or ran before your latest code edit. If it has never seen a check, it stays out of the way. When it does stop a command, Claude is told why and what to run. If you want to ship anyway, say so and Claude adds `# uto:ship`.
+
+</details>
+
+<details>
+<summary><b>Where is the error memory kept?</b></summary>
+<br>
+
+In one small JSON file per project, in the plugin's data folder on your machine. Passwords, tokens and API keys are removed before anything is saved. Each project keeps at most 50 lessons. `/uto forget all` wipes them.
+
+</details>
+
+<details>
 <summary><b>Is anything sent anywhere?</b></summary>
 <br>
 
@@ -168,7 +195,7 @@ No. The hooks run locally, and `/uto audit` and `/uto estimate` only read files 
 <summary><b>Something seems off. How do I turn it off?</b></summary>
 <br>
 
-`/uto off` turns everything off: rules, trimming and nudges. `/plugin disable ultimate-token-optimizer@ultimate-token-optimizer` removes it completely. Every hook is built to fail silently, so a bug in UTO should never break your session.
+`/uto off` turns everything off: rules, trimming, nudges, error memory and the deploy check. `/plugin disable ultimate-token-optimizer@ultimate-token-optimizer` removes it completely. Every hook is built to fail silently, so a bug in UTO should never break your session.
 
 </details>
 
@@ -178,7 +205,9 @@ No. The hooks run locally, and `/uto audit` and `/uto estimate` only read files 
 
 ```
  SessionStart ───────────▶ session-start.js   the ~410-token rulebook
- UserPromptSubmit ───────▶ prompt-tick.js     /uto modes · reminder every 4th prompt · /compact nudge
+ UserPromptSubmit ───────▶ prompt-tick.js     /uto modes and lessons · reminder every 4th prompt · /compact nudge
+ PostToolUseFailure ─────▶ memory.js          remember the failure; hand back a known fix
+ PreToolUse(Bash|PS) ────▶ memory.js          stop deploys when tests are stale or failing
  PostToolUse(Bash|PS) ───▶ trim-bash.js       trims long output before Claude reads it
  SubagentStart ──────────▶ subagent-start.js  three lines for subagents
                            rules.js           the rule text, levels and mode, in one place
@@ -207,6 +236,8 @@ claude plugin validate .         # manifest check
 - [x] Shell output trimming, including PowerShell, with noise filters for installs and tests
 - [x] A `/compact` nudge for oversized conversations
 - [x] `/uto estimate`, which replays your real sessions
+- [x] Error memory with known fixes, a pitfalls list at session start, and `/uto learn`
+- [x] A pre-deploy check
 - [ ] A proper benchmark: the same tasks run with and without UTO, comparing tokens, cost and whether the task still passes
 - [ ] Trimming for MCP tool output
 - [ ] Exact token counts in place of the characters ÷ 4 estimate
