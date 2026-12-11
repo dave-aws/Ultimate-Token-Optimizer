@@ -86,6 +86,7 @@ const long = Array.from({ length: 1000 }, (_, i) => (i === 500 ? 'ERROR: boom at
 const short = compress(long);
 assert(short.split('\n').length < 120, 'long output trimmed');
 assert(short.includes('ERROR: boom at line 500'), 'error line from middle kept');
+assert(short.includes('ok line 501') && short.includes('ok line 502') && !short.includes('ok line 503'), 'two lines after an error kept for context');
 assert(short.includes('ok line 0') && short.includes('ok line 999'), 'head and tail kept');
 assert.strictEqual(compress('a\nb'), 'a\nb', 'short output untouched');
 assert(trimResult('npm test', { stdout: long }), 'build/test output trimmed');
@@ -113,6 +114,13 @@ const saved = Math.round((1 - short.length / long.length) * 100);
 assert.strictEqual(hook('session-start.js'), '', 'off emits nothing');
 assert.strictEqual(hook('subagent-start.js'), '', 'off emits nothing for subagents');
 assert.strictEqual(hook('prompt-tick.js', 'not json'), '', 'bad input fails open');
+
+// Estimator: one session growing 10k per call to 300k must simulate nudge compactions with a net saving.
+const logs = path.join(tmp, 'logs');
+fs.mkdirSync(logs);
+fs.writeFileSync(path.join(logs, 's.jsonl'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ type: 'assistant', message: { id: `m${i}`, content: [], usage: { input_tokens: 10, cache_read_input_tokens: 20000 + i * 10000, cache_creation_input_tokens: 0, output_tokens: 100 } } })).join('\n'));
+const est = JSON.parse(execFileSync('node', [path.join(__dirname, 'estimate.js'), logs, '--json'], { env }).toString());
+assert(est.apiCalls === 30 && est.nudgeCompactions > 0 && est.compactAtNudgeTokens > 0 && est.compactAtNudgeCost > 0, 'estimator simulates nudge compactions');
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`ok: rule block ~${tokens} tokens; 1000-line Bash output cut ${saved}%`);

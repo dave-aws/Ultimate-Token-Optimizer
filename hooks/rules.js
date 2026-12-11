@@ -37,6 +37,7 @@ OUTPUT
 QUALITY (overrides every rule below)
 - Results come first. Read what the task needs, run tests or the build before saying done, and report failures plainly. When saving tokens would risk a wrong answer, spend them.
 CODE
+- Before editing, read the code you change and its callers. Match the repo's style and patterns. Fix the root cause, not the symptom. Never weaken, skip or delete a test to make it pass.
 - Smallest complete change. Reuse code already in the repo, then stdlib, then installed deps. Never add a dep for a few lines.
 - No speculative abstraction, options or config. Finish every caller, test and fixture the change touches.
 - Known limit in a shortcut: comment "shortcut: <limit>, <when to upgrade>". Non-trivial new logic gets one small check.
@@ -51,4 +52,9 @@ CONTEXT
 
 const SUBAGENT = 'UTO: terse output. Return only the conclusion plus file:line refs, no file dumps, no narration. Cap tool output. Least code that fully works. Include every finding the caller needs and flag uncertainty.';
 
-module.exports = { MODES, readMode, setMode, rules, SUBAGENT };
+// Per-turn reminder, sent every REMIND_EVERY prompts. Context nudge past COMPACT_AT, again each NUDGE_STEP more.
+// scripts/estimate.js reads these too, so its numbers follow the hooks.
+const REMIND_EVERY = 4, COMPACT_AT = 150000, NUDGE_STEP = 50000;
+const reminder = (mode) => `UTO:${mode}. Concise output, complete and verified work, no redundant reads.`;
+
+module.exports = { MODES, readMode, setMode, rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP };

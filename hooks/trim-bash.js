@@ -3,7 +3,7 @@
 // only Claude's view changes. Keeps head, tail and any error-looking lines from the middle.
 // Opt out per command by adding the comment "# uto:raw".
 
-const HEAD = 40, TAIL = 60, MAX_LINES = HEAD + TAIL + 50, MAX_LINE_CHARS = 400, MAX_KEPT = 25;
+const HEAD = 40, TAIL = 60, MAX_LINES = HEAD + TAIL + 50, MAX_LINE_CHARS = 400, MAX_KEPT = 40, AFTER = 2; // error lines kept from the middle, plus AFTER lines of context each (stack frames)
 const MIN_SAVING = 200; // chars; smaller wins are not worth replacing what Claude sees
 const IMPORTANT = /error|fail|exception|traceback|panic|fatal|warn|denied|not found|assert/i;
 // Lines with no information once a command has finished: download/progress chatter, per-test
@@ -53,10 +53,12 @@ function compress(text) {
 
   if (lines.length > MAX_LINES) {
     const middle = lines.slice(HEAD, lines.length - TAIL);
-    const kept = middle.filter((l) => IMPORTANT.test(l)).slice(0, MAX_KEPT);
+    const keep = new Set();
+    middle.forEach((l, i) => { if (IMPORTANT.test(l)) for (let j = i; j <= Math.min(i + AFTER, middle.length - 1); j++) keep.add(j); });
+    const kept = [...keep].slice(0, MAX_KEPT).map((i) => middle[i]);
     lines = [
       ...lines.slice(0, HEAD),
-      `[uto: ${middle.length - kept.length} lines omitted${kept.length ? `, ${kept.length} error/warn lines kept below` : ''}. Rerun with grep or sed -n, or add "# uto:raw" for full output]`,
+      `[uto: ${middle.length - kept.length} lines omitted${kept.length ? `, ${kept.length} lines around errors/warnings kept below` : ''}. Rerun with grep or sed -n, or add "# uto:raw" for full output]`,
       ...kept,
       ...(kept.length ? ['[uto: tail]'] : []),
       ...lines.slice(lines.length - TAIL),

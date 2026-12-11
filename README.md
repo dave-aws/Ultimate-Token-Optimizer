@@ -5,9 +5,10 @@
 <br><br>
 
 [![check](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml/badge.svg)](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml)
-![version](https://img.shields.io/badge/version-0.5.0-d48a2c?style=flat-square)
+![version](https://img.shields.io/badge/version-0.6.0-d48a2c?style=flat-square)
 ![dependencies](https://img.shields.io/badge/dependencies-0-6a83c4?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-6a83c4?style=flat-square)
+![vibe coded](https://img.shields.io/badge/100%25-vibe%20coded-d48a2c?style=flat-square)
 
 </div>
 
@@ -20,6 +21,8 @@ I had three token-saving plugins installed in Claude Code at once: caveman for s
 So I merged the parts I actually wanted into one small plugin and added a few things none of them did. Then I wrote a script that replays my real session logs, to check whether it helps and by how much.
 
 It does help. It's not magic. The honest numbers are [below](#what-it-saved-on-my-sessions).
+
+> **This project is fully vibe coded.** I didn't write the code by hand. Every line, test and doc here was written by Claude Code from plain-language prompts, and I steered, tested and reviewed the result. Read it, run `node scripts/check.js`, and judge it on that.
 
 <br>
 
@@ -47,14 +50,14 @@ I'd keep [token-optimizer](https://github.com/alexgreensh/token-optimizer) on. U
 
 ## What it does
 
-**It keeps one short rulebook instead of three long ones.** Claude is told to answer first and skip the filler, to make the smallest change that fully works, to search before reading files and not to re-read a file that hasn't changed. One rule outranks all the others: results come first. Claude still reads what the task needs, runs the tests or build before saying it's done, and spends tokens whenever saving them would risk a wrong answer. It cuts words, never content: code, error messages, paths, numbers, warnings, caveats, steps and every "not" stay. The whole thing is about 480 tokens.
+**It keeps one short rulebook instead of three long ones.** Claude is told to answer first and skip the filler, to make the smallest change that fully works, to search before reading files and not to re-read a file that hasn't changed. One rule outranks all the others: results come first. Claude still reads what the task needs, runs the tests or build before saying it's done, and spends tokens whenever saving them would risk a wrong answer. It cuts words, never content: code, error messages, paths, numbers, warnings, caveats, steps and every "not" stay. Before editing, Claude reads the code it changes and its callers, matches the repo's style, fixes the root cause, and never weakens or skips a test to make it pass. The whole thing is about 520 tokens.
 
 **It trims long command output before Claude reads it.** When a command prints hundreds of lines, Claude rarely needs all of them, but every line stays in the conversation and gets re-sent on every later turn. UTO keeps:
 - the start and the end of the output,
-- every line in between that looks like an error or a warning,
+- every line in between that looks like an error or a warning, plus the two lines after it (usually the stack trace),
 - a note saying what it dropped.
 
-It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, test runners and `git clone`. The command itself still runs exactly as written. Output Claude asked for on purpose, such as `cat`, `sed -n`, `grep`, `head`, `tail` or `git diff`, is left whole up to 2,000 lines. If you want the full output of anything else, add `# uto:raw` to the command.
+It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, test runners and `git clone`. The command itself still runs exactly as written. Output Claude asked for on purpose, such as `cat`, `sed -n`, `grep`, `head`, `tail` or `git diff`, is left whole up to 2,000 lines. Output from a command that failed is never trimmed. If you want the full output of anything else, add `# uto:raw` to the command.
 
 **It tells you when the conversation has got too big.** Every message you send makes Claude re-read the entire conversation so far. Once that passes about 150k tokens, Claude mentions, once, that it's a good moment to `/compact` (same task) or `/clear` (new task). On my machine, three quarters of all tokens were spent in conversations that were already that big, so this is the nudge that matters most.
 
@@ -72,23 +75,26 @@ It also strips colour codes, collapses progress bars and folds repeated lines. I
 
 ## What it saved on my sessions
 
-I ran `/uto estimate` on my own logs: 13 sessions, 1,353 API calls and 987 shell commands. Here's what it reports.
+I ran `/uto estimate` on my own logs: 16 sessions, 1,435 API calls and 1,046 shell commands. Here's what it reports for version 0.6.0.
 
-| | |
-|---|---|
-| Shell outputs that would be trimmed | 110 of 987 (11%) |
-| Tokens removed from those outputs | ~69,000 |
-| Input tokens saved overall, compared with caveman + ponytail | **~8.1 million (3.4%)** |
-| Input tokens saved overall, compared with no token plugin | **~4.8 million (2.0%)** |
-| Share of all input spent in conversations over 150k tokens | **75%** |
+| | Input tokens | Share of the bill* |
+|---|---:|---:|
+| Saved compared with caveman + ponytail | **~4.0 million (1.6%)** | 1.2% |
+| Saved compared with no token plugin | **~0.4 million (0.2%)** | 0.2% |
+| Shell outputs trimmed | 49 of 1,046 (5%), ~24,500 tokens removed | |
+| Input spent in conversations over 150k tokens | **75.5%** | |
+| If I had run `/compact` at every nudge | **~91 million (36%)** | **~10.6%** |
+
+\* Weighted by Anthropic's relative prices: a cache read costs 0.1× fresh input, a cache write 1.25×, output 5×. Most of the input is cache reads, so the share of the bill is smaller than the share of tokens.
 
 A few things surprised me:
 
 - **Input is almost everything.** Output was only 0.5% of my tokens. Shorter answers are nice to read, but the real cost is the conversation being re-sent on every call.
-- **Small things repeat.** Trimming 69k tokens of shell output saved about 5.4 million tokens, because each trimmed line would have been re-read by every later call until the next `/compact`.
-- **The biggest win is behavioural.** 75% of my input went into conversations that were already huge. Compacting earlier would beat every other trick here. That's why the nudge exists.
+- **Small things repeat.** Trimming ~24,500 tokens of shell output saved about 1.2 million, because each trimmed line would have been re-read by every later call until the next `/compact`.
+- **The biggest win is behavioural.** Three quarters of my input went into conversations that were already huge. Compacting when UTO suggests it would have saved about ten times more than everything else combined. That's why the nudge exists. It isn't counted in the headline numbers, because it depends on you acting, and a summary keeps less detail than the full conversation.
+- **Quality costs a little, on purpose.** Version 0.5.0 also trimmed file reads, diffs and searches, and claimed ~4.8 million saved against no plugin. That number came partly from hiding code Claude had asked to see, which led to reruns and guesses. 0.6.0 leaves deliberate reads whole, so the saving is smaller and honest.
 
-I also replayed every failed command in those logs through the error memory: 31 failures, and only 1 was a repeat of an earlier one. So on my short history, the memory would barely have kicked in. That's expected. It pays off over weeks in the same project, when the same missing dependency or the same flaky test comes back. I'd rather tell you that than make up a number.
+I also replayed every failed command in those logs through the error memory: 34 failures, and only 1 was a repeat of an earlier one. So on my short history, the memory would barely have kicked in. That's expected. It pays off over weeks in the same project, when the same missing dependency or the same flaky test comes back. I'd rather tell you that than make up a number.
 
 Your numbers will be different. Run `/uto estimate` and see.
 
@@ -96,25 +102,18 @@ Your numbers will be different. Run `/uto estimate` and see.
 <summary><b>Per-item numbers and how they were measured</b></summary>
 <br>
 
-<img src="assets/savings.svg" width="100%" alt="Bar chart, per item. All injected rules over one session of 40 prompts and 4 subagents: 14,800 tokens without UTO, 1,000 with. One git log --stat -n 60: 7,500 at Claude Code's built-in cap, 1,600 with UTO. Rules loaded at session start: 2,100 vs 410. Rules sent to each subagent: 1,930 vs 55.">
-
 | What | caveman + ponytail | UTO |
 |---|---:|---:|
-| Rules at session start | ~2,100 | ~410 |
-| Reminder, averaged per prompt | ~123 | ~9 |
-| Rules per subagent | ~1,930 | ~55 |
-
-| Command | Built-in 30k-char cap | UTO |
-|---|---:|---:|
-| `git log --stat -n 60` | ~7,500 | ~1,600 |
-| `find` over a 2,000-file repo | ~7,500 | ~1,700 |
-| `ls -laR` | ~7,100 | ~1,200 |
+| Rules at session start | ~2,100 | ~520 |
+| Reminder, averaged per prompt | ~123 | ~5 |
+| Rules per subagent | ~1,930 | ~50 |
 
 How the estimate works:
 - Tokens are counted as characters ÷ 4.
-- The script reads `~/.claude/projects/**/*.jsonl` and runs every logged shell output through the same trimming code the hook uses.
+- The script reads `~/.claude/projects/**/*.jsonl` and runs every logged shell output through the same trimming code the hook uses. The rule and reminder sizes come from the same code the hooks run.
 - It counts how many later API calls would have re-read each saved token, stopping at the next compaction.
-- Most re-reads are cache reads, which are billed at a fraction of normal input. So read the savings as *room in the context window* first and as *money* second.
+- The cost-weighted figures charge a removed token one cache write, then one cache read for each later call.
+- The `/compact` figure replays each session as if you compacted whenever the hook would nudge. Each later call shrinks by what the compaction removed, down to the median context left after your own real compactions. Every simulated compaction is charged as one extra call: it reads the whole context, writes a summary and caches the new, smaller context.
 
 It doesn't measure shorter answers or smaller diffs. For those, caveman and ponytail publish their own results:
 - caveman-style output is 1.4 to 2.4× cheaper ([Adobe Research](https://arxiv.org/abs/2606.24083)).
@@ -164,7 +163,9 @@ The worst case is one extra command. If a command's full output matters, add `# 
 <summary><b>Does it make Claude dumber?</b></summary>
 <br>
 
-It shouldn't. The rules are about *how* Claude writes, not how much it thinks. Security warnings, irreversible actions, questions to you, and anything saved to disk (code, comments, commits, docs) are always written normally.
+It shouldn't, and it's built to do the opposite. One rule outranks all the others: results come first. Claude still reads what the task needs, runs the tests or the build before saying it's done, and spends tokens whenever saving them would risk a wrong answer. Before editing, it reads the code and its callers, fixes the root cause, and never weakens a test to make it pass. The error memory hands back fixes that worked before, and the deploy check stops a push when the tests are stale.
+
+The token rules only cut words, never content. Security warnings, irreversible actions, questions to you, and anything saved to disk (code, comments, commits, docs) are always written normally. Output Claude asked for on purpose, and output from failed commands, is never trimmed.
 
 </details>
 
@@ -205,7 +206,7 @@ No. The hooks run locally, and `/uto audit` and `/uto estimate` only read files 
 ## How it fits together
 
 ```
- SessionStart ───────────▶ session-start.js   the ~410-token rulebook
+ SessionStart ───────────▶ session-start.js   the ~520-token rulebook
  UserPromptSubmit ───────▶ prompt-tick.js     /uto commands · reminders · /compact nudge
  PostToolUseFailure ─────▶ memory.js          remember the failure; hand back a known fix
  PreToolUse(Bash|PS) ────▶ memory.js          stop deploys when tests are stale or failing
@@ -239,6 +240,8 @@ claude plugin validate .         # manifest check
 - [x] `/uto estimate`, which replays your real sessions
 - [x] Error memory with known fixes, a pitfalls list at session start, and `/uto learn`
 - [x] A pre-deploy check
+- [x] Quality-first rules, and no trimming of deliberate reads or failed commands
+- [x] Cost-weighted savings and a measured `/compact` estimate in `/uto estimate`
 - [ ] A proper benchmark: the same tasks run with and without UTO, comparing tokens, cost and whether the task still passes
 - [ ] Trimming for MCP tool output
 - [ ] Exact token counts in place of the characters ÷ 4 estimate
