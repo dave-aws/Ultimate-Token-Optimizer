@@ -1,196 +1,224 @@
 <div align="center">
 
-<img src="assets/hero.svg" width="100%" alt="Ultimate Token Optimizer: short answers, small diffs, lean context. One plugin for Claude Code. −80% rules at session start, −93% per-prompt reminders, −79% long shell output.">
+<img src="assets/hero.svg" width="100%" alt="Ultimate Token Optimizer: short answers, small diffs, lean context. One plugin for Claude Code.">
 
 <br><br>
 
 [![check](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml/badge.svg)](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml)
-![version](https://img.shields.io/badge/version-0.3.0-d48a2c?style=flat-square)
-![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-1b1d26?style=flat-square)
+![version](https://img.shields.io/badge/version-0.4.0-d48a2c?style=flat-square)
 ![dependencies](https://img.shields.io/badge/dependencies-0-6a83c4?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-6a83c4?style=flat-square)
-
-**[Install](#install) · [What it does](#what-it-does) · [Numbers](#the-numbers) · [Commands](#commands) · [How it works](#how-it-works) · [Roadmap](#roadmap)**
 
 </div>
 
 <br>
 
-Claude Code spends tokens in three places: **before you type**, **in every answer**, and **across the whole chat**. Most token plugins fix one of them. Stack a few, and their rulebooks start costing more than they save.
+## Why I made this
 
-**Ultimate Token Optimizer (UTO)** merges the output rules of [caveman](https://github.com/JuliusBrussee/caveman) and the code rules of [ponytail](https://github.com/DietrichGebert/ponytail) into one rule block of about 400 tokens. It trims long shell output before Claude reads it, and it shows which plugins inflate your session before you type a word.
+I had three token-saving plugins installed in Claude Code at once: caveman for shorter answers, ponytail for smaller code changes, and token-optimizer for measuring. Each one was good on its own. Together, they were loading about 2,100 tokens of rules into every session before I'd typed anything, re-sending reminders on every prompt, and pasting full rulebooks into every subagent.
+
+So I merged the parts I actually wanted into one small plugin and added a few things none of them did. Then I wrote a script that replays my real session logs, to check whether it helps and by how much.
+
+It does help. It's not magic. The honest numbers are [below](#what-it-saved-on-my-sessions).
 
 <br>
 
 ## Install
+
+In Claude Code:
 
 ```
 /plugin marketplace add dave-aws/Ultimate-Token-Optimizer
 /plugin install ultimate-token-optimizer@ultimate-token-optimizer
 ```
 
-Then restart Claude Code. Node must be on `PATH`. Without Node, the hooks do nothing and never block a session.
+Restart Claude Code and you're done. You need Node on your `PATH`. If Node is missing, the plugin quietly does nothing and never gets in your way.
 
-> [!TIP]
-> Already using caveman or ponytail? Disable them, so the same rules don't load twice. UTO warns you once if they're still on.
-> ```
-> /plugin disable caveman@caveman
-> /plugin disable ponytail@ponytail
-> ```
-> Keep [token-optimizer](https://github.com/alexgreensh/token-optimizer) installed. UTO uses it for read caching, compaction and the `/uto gain` dashboard.
+If you also use caveman or ponytail, turn them off. UTO already includes their rules, so keeping them on means paying for the same rules twice. UTO tells you once if it notices them.
+
+```
+/plugin disable caveman@caveman
+/plugin disable ponytail@ponytail
+```
+
+I'd keep [token-optimizer](https://github.com/alexgreensh/token-optimizer) on. UTO leans on it for read caching and the `/uto gain` dashboard.
 
 <br>
 
 ## What it does
 
-<table>
-<tr>
-<td width="50%" valign="top">
+**It keeps one short rulebook instead of three long ones.** Claude is told to answer first and skip the filler, to make the smallest change that fully works, to search before reading files and never re-read one it just edited. It never shortens anything that matters: code, error messages, paths, numbers, warnings, or a "not". The whole thing is about 410 tokens.
 
-### 1 · One lean rule block
-Answer first, no filler, keep every *not*, and leave code and errors verbatim. Make the smallest complete change and reuse before writing. Grep before Read, and never re-read a file you just edited.
+**It trims long command output before Claude reads it.** When a command prints hundreds of lines, Claude rarely needs all of them, but every line stays in the conversation and gets re-sent on every later turn. UTO keeps:
+- the start and the end of the output,
+- every line in between that looks like an error or a warning,
+- a note saying what it dropped.
 
-**~410 tokens**, instead of the ~2,100 that caveman and ponytail load together.
+It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, test runners and `git clone`. The command itself still runs exactly as written. If you want the full output, add `# uto:raw` to the command.
 
-</td>
-<td width="50%" valign="top">
+**It tells you when the conversation has got too big.** Every message you send makes Claude re-read the entire conversation so far. Once that passes about 150k tokens, Claude mentions, once, that it's a good moment to `/compact` (same task) or `/clear` (new task). On my machine, three quarters of all tokens were spent in conversations that were already that big, so this is the nudge that matters most.
 
-### 2 · Shell output, trimmed
-A `PostToolUse` hook shrinks what Claude *sees* from Bash. It strips ANSI colour, collapses progress bars and folds repeated lines. For long output it keeps the head, the tail **and every error line in between**.
+**It stays quiet the rest of the time.** The style reminder goes out every 4th prompt instead of every prompt, and subagents get three lines of instructions instead of a whole rulebook.
 
-The command itself is never changed. Add `# uto:raw` to any command to see the full output.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-### 3 · Quieter reminders
-A one-line reminder keeps the style from drifting. Every reminder stays in the chat history, so UTO sends one **every 4th prompt**, not every prompt. Subagents get a 3-line rule instead of a ~1,900-token rulebook.
-
-</td>
-<td width="50%" valign="top">
-
-### 4 · Startup audit
-`/uto audit` ranks every enabled plugin by the tokens it adds before you type, and lists what to trim. It only reads your setup and never disables anything on its own.
-
-</td>
-</tr>
-</table>
+**It shows what's bloating your setup.** `/uto audit` lists your plugins by how many tokens each one loads before you type. `/uto estimate` replays your own past sessions and tells you what UTO would have saved. Both only read; neither changes anything.
 
 <br>
 
-## The numbers
+## What it saved on my sessions
 
-<img src="assets/savings.svg" width="100%" alt="Bar chart. All injected rules, one session: 14,800 tokens without UTO, 1,000 with. One git log --stat -n 60: 7,500 at Claude Code's built-in cap, 1,600 with UTO. Rules loaded at session start: 2,100 vs 410. Rules sent to each subagent: 1,930 vs 55.">
+I ran `/uto estimate` on my own logs: 13 sessions, 1,353 API calls and 987 shell commands. Here's what it reports.
+
+| | |
+|---|---|
+| Shell outputs that would be trimmed | 110 of 987 (11%) |
+| Tokens removed from those outputs | ~69,000 |
+| Input tokens saved overall, compared with caveman + ponytail | **~8.1 million (3.4%)** |
+| Input tokens saved overall, compared with no token plugin | **~4.8 million (2.0%)** |
+| Share of all input spent in conversations over 150k tokens | **75%** |
+
+A few things surprised me:
+
+- **Input is almost everything.** Output was only 0.5% of my tokens. Shorter answers are nice to read, but the real cost is the conversation being re-sent on every call.
+- **Small things repeat.** Trimming 69k tokens of shell output saved about 5.4 million tokens, because each trimmed line would have been re-read by every later call until the next `/compact`.
+- **The biggest win is behavioural.** 75% of my input went into conversations that were already huge. Compacting earlier would beat every other trick here. That's why the nudge exists.
+
+Your numbers will be different. Run `/uto estimate` and see.
 
 <details>
-<summary><b>Data tables and method</b></summary>
+<summary><b>Per-item numbers and how they were measured</b></summary>
 <br>
 
-Tokens are estimated as characters ÷ 4, measured on Windows 11 with caveman 5.1.0 and ponytail 5. Run `node scripts/check.js` to reproduce the trimming figures.
+<img src="assets/savings.svg" width="100%" alt="Bar chart, per item. All injected rules over one session of 40 prompts and 4 subagents: 14,800 tokens without UTO, 1,000 with. One git log --stat -n 60: 7,500 at Claude Code's built-in cap, 1,600 with UTO. Rules loaded at session start: 2,100 vs 410. Rules sent to each subagent: 1,930 vs 55.">
 
-**Injected rules**
+| What | caveman + ponytail | UTO |
+|---|---:|---:|
+| Rules at session start | ~2,100 | ~410 |
+| Reminder, averaged per prompt | ~123 | ~9 |
+| Rules per subagent | ~1,930 | ~55 |
 
-| | caveman + ponytail | UTO | Saved |
-|---|---:|---:|---:|
-| Session start | ~2,100 | **~410** | −80% |
-| Per prompt (average) | ~123 | **~9** | −93% |
-| Per subagent | ~1,930 | **~55** | −97% |
-| One session: 40 prompts, 4 subagents | ~14,800 | **~1,000** | −93% |
+| Command | Built-in 30k-char cap | UTO |
+|---|---:|---:|
+| `git log --stat -n 60` | ~7,500 | ~1,600 |
+| `find` over a 2,000-file repo | ~7,500 | ~1,700 |
+| `ls -laR` | ~7,100 | ~1,200 |
 
-**Shell output** (real commands)
+How the estimate works:
+- Tokens are counted as characters ÷ 4.
+- The script reads `~/.claude/projects/**/*.jsonl` and runs every logged shell output through the same trimming code the hook uses.
+- It counts how many later API calls would have re-read each saved token, stopping at the next compaction.
+- Most re-reads are cache reads, which are billed at a fraction of normal input. So read the savings as *room in the context window* first and as *money* second.
 
-| Command | Raw | Claude Code's built-in 30k-char cap | UTO |
-|---|---:|---:|---:|
-| `git log --stat -n 60` | ~30,700 | ~7,500 | **~1,600** |
-| `find` over a 2,000-file repo | ~53,200 | ~7,500 | **~1,700** |
-| `ls -laR` | ~7,100 | ~7,100 | **~1,200** |
-| `git status`, short output | ~25 | ~25 | ~25 *(untouched)* |
-
-**Answers and code.** UTO uses caveman's and ponytail's rules, so their published results are the best guide. These are their figures, not measured for UTO:
-- caveman-style output is 1.4 to 2.4× cheaper across eight models ([Adobe Research](https://arxiv.org/abs/2606.24083)).
+It doesn't measure shorter answers or smaller diffs. For those, caveman and ponytail publish their own results:
+- caveman-style output is 1.4 to 2.4× cheaper ([Adobe Research](https://arxiv.org/abs/2606.24083)).
 - ponytail reports −45% tokens and −53% code.
 
 </details>
-
-> [!NOTE]
-> **What these numbers don't say.**
-> - Repeated input is mostly cached and billed at a lower rate, so the saving shows mostly as *context window* space, meaning later compaction and longer useful sessions, more than as dollars.
-> - Trimmed output hides the middle of long listings. Claude is told how many lines were dropped and how to get them back, but that can cost an extra call.
-> - No end-to-end task benchmark has been run yet. It's the first item on the [roadmap](#roadmap).
 
 <br>
 
 ## Commands
 
-| Command | Effect |
+| | |
 |---|---|
-| `/uto full` | The default: terse, fragments allowed |
-| `/uto lite` | Concise, full sentences |
-| `/uto ultra` | Maximum compression |
-| `/uto off` | Turn it off. `stop uto` and `normal mode` also work. |
-| `/uto status` | Current mode, and whether token-optimizer is active |
-| `/uto audit` | Start-up token ranking and trim list (read-only) |
-| `/uto gain` | Savings dashboard, through token-optimizer |
+| `/uto full` | The default. Short and direct. |
+| `/uto lite` | Concise, but in full sentences. |
+| `/uto ultra` | As short as possible. |
+| `/uto off` | Turns it off. `stop uto` and `normal mode` work too. |
+| `/uto status` | Shows the current mode, and whether token-optimizer is running. |
+| `/uto audit` | Lists your plugins by the tokens each one loads at start-up. |
+| `/uto estimate` | Replays your past sessions and estimates the savings. |
+| `/uto gain` | Opens token-optimizer's savings dashboard. |
 
-The mode persists across sessions. If another plugin already owns `/uto`, use `/ultimate-token-optimizer:uto`.
-
-**Never compressed, at any level:** negations, code, commands, paths, numbers and error text; security warnings, irreversible actions and questions to you; and anything written to disk, such as code comments, commits, docs and PRs.
+Your mode is remembered between sessions. If another plugin already uses `/uto`, type `/ultimate-token-optimizer:uto` instead.
 
 <br>
 
-## How it works
-
-```
- SessionStart ───────▶ session-start.js   one ~410-token rule block (+ overlap warning)
- UserPromptSubmit ───▶ prompt-tick.js     /uto <mode> switching; reminder every 4th prompt
- PostToolUse(Bash) ──▶ trim-bash.js       shrink long output before Claude reads it
- SubagentStart ──────▶ subagent-start.js  3-line brevity rule
-                       rules.js           single source of truth: rule text, levels, mode
-```
-
-Every hook fails open: on any error it exits 0 with no output, and Claude Code carries on as if UTO weren't there.
+## Questions
 
 <details>
-<summary><b>Develop</b></summary>
+<summary><b>Will Claude miss something important in trimmed output?</b></summary>
 <br>
 
-No build step, no dependencies.
+It can happen, which is why the trimming is careful:
+- Error and warning lines are always kept.
+- Output under about 150 lines is left alone, apart from noise cleanup.
+- The note in the output tells Claude exactly how many lines it didn't see and how to get them.
 
-```bash
-node scripts/check.js            # self-check: rule budget, modes, trimming, fail-open
-node hooks/session-start.js      # print the rule block
-node scripts/startup-audit.js    # audit your own setup
-claude plugin validate .         # manifest check
+The worst case is one extra command. If a command's full output matters, add `# uto:raw`.
+
+</details>
+
+<details>
+<summary><b>Does it make Claude dumber?</b></summary>
+<br>
+
+It shouldn't. The rules are about *how* Claude writes, not how much it thinks. Security warnings, irreversible actions, questions to you, and anything saved to disk (code, comments, commits, docs) are always written normally.
+
+</details>
+
+<details>
+<summary><b>Is anything sent anywhere?</b></summary>
+<br>
+
+No. The hooks run locally, and `/uto audit` and `/uto estimate` only read files on your machine. There are no dependencies and no network calls.
+
+</details>
+
+<details>
+<summary><b>Something seems off. How do I turn it off?</b></summary>
+<br>
+
+`/uto off` turns everything off: rules, trimming and nudges. `/plugin disable ultimate-token-optimizer@ultimate-token-optimizer` removes it completely. Every hook is built to fail silently, so a bug in UTO should never break your session.
+
+</details>
+
+<br>
+
+## How it fits together
+
+```
+ SessionStart ───────────▶ session-start.js   the ~410-token rulebook
+ UserPromptSubmit ───────▶ prompt-tick.js     /uto modes · reminder every 4th prompt · /compact nudge
+ PostToolUse(Bash|PS) ───▶ trim-bash.js       trims long output before Claude reads it
+ SubagentStart ──────────▶ subagent-start.js  three lines for subagents
+                           rules.js           the rule text, levels and mode, in one place
 ```
 
-To test one hook without touching your real mode file:
+<details>
+<summary><b>Working on it</b></summary>
+<br>
+
+There's no build step and there are no dependencies.
+
 ```bash
-CLAUDE_PLUGIN_DATA=$(mktemp -d) sh -c 'echo "{\"prompt\":\"/uto ultra\"}" | node hooks/prompt-tick.js'
+node scripts/check.js            # tests: rule size, modes, trimming, nudge, fail-safe
+node scripts/estimate.js         # replay your sessions (--json for raw numbers)
+node scripts/startup-audit.js    # start-up cost per plugin
+claude plugin validate .         # manifest check
 ```
 
 </details>
 
 <br>
 
-## Roadmap
+## What's next
 
-- [x] One merged rule block for caveman and ponytail
-- [x] Startup audit
-- [x] Shell output trimming (inspired by RTK, Rust Token Killer)
-- [x] Reminder every 4th prompt
-- [ ] End-to-end benchmark: the same tasks run with caveman + ponytail and with UTO, comparing tokens, cost and pass rate
-- [ ] Command-aware filters: failures only for test runners, stat plus hunks for `git diff`, summaries for package installs
-- [ ] MCP output trimming
-- [ ] Exact tokenizer counts in place of chars ÷ 4
+- [x] One merged rulebook for caveman and ponytail
+- [x] Shell output trimming, including PowerShell, with noise filters for installs and tests
+- [x] A `/compact` nudge for oversized conversations
+- [x] `/uto estimate`, which replays your real sessions
+- [ ] A proper benchmark: the same tasks run with and without UTO, comparing tokens, cost and whether the task still passes
+- [ ] Trimming for MCP tool output
+- [ ] Exact token counts in place of the characters ÷ 4 estimate
 
 <br>
 
-## Credits
+## Thanks
 
-- Output rules adapted from **[caveman](https://github.com/JuliusBrussee/caveman)** by Julius Brussee (Apache-2.0 / MIT).
-- Code rules adapted from **[ponytail](https://github.com/DietrichGebert/ponytail)** by Dietrich Gebert (MIT).
-- Measurement and read caching by **[token-optimizer](https://github.com/alexgreensh/token-optimizer)** by Alex Greenshpun. UTO invokes it when installed and never bundles it.
+UTO stands on other people's work:
+- The output rules are adapted from **[caveman](https://github.com/JuliusBrussee/caveman)** by Julius Brussee (Apache-2.0 / MIT).
+- The code rules are adapted from **[ponytail](https://github.com/DietrichGebert/ponytail)** by Dietrich Gebert (MIT).
+- **[token-optimizer](https://github.com/alexgreensh/token-optimizer)** by Alex Greenshpun does the measuring and caching. UTO calls it but doesn't include any of its code.
+- The idea of trimming shell output came from RTK (Rust Token Killer).
 
-See [`NOTICE`](NOTICE). Released under the [MIT license](LICENSE).
+See [`NOTICE`](NOTICE). UTO is released under the [MIT license](LICENSE).

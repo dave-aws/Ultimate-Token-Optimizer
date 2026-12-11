@@ -1,6 +1,6 @@
 ---
 name: uto
-description: Ultimate Token Optimizer. Switch or check the merged token-saving mode (terse output, least code, lean context), audit startup token load, or show savings. Use for /uto, "save tokens", "trim startup", "token audit".
+description: Ultimate Token Optimizer. Switch or check the merged token-saving mode (terse output, least code, lean context), audit startup token load, estimate savings from your own session logs, or show savings. Use for /uto, "save tokens", "trim startup", "token audit", "how much would I save".
 ---
 
 # Ultimate Token Optimizer
@@ -12,6 +12,7 @@ The rules are injected by the plugin's SessionStart hook and refreshed each turn
 - `/uto lite|full|ultra|off`: the UserPromptSubmit hook already saved the mode and injected the new rules. Confirm in one line. `stop uto` or `normal mode` also turns it off.
 - `/uto status`: report the mode from `${CLAUDE_PLUGIN_DATA}/.uto-mode` (default `full`). Then check that token-optimizer is enabled in `~/.claude/settings.json` `enabledPlugins`, because UTO relies on its read-cache, refetch-guard and compaction hooks. Report both in two lines.
 - `/uto audit`: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/startup-audit.js"` and show its table. Then propose trims one plugin at a time. **Never disable a plugin without the user's explicit yes for that plugin.** If caveman or ponytail hooks are still on, say they duplicate UTO's rules and offer to disable them.
+- `/uto estimate`: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/estimate.js"`. It replays the user's local session logs, read-only. Show its report as is, then give the one biggest lever in one line. When big contexts dominate, that lever is compacting earlier.
 - `/uto gain`: invoke the `token-optimizer:token-dashboard` skill. Do not reimplement measurement.
 
 ## Levels
