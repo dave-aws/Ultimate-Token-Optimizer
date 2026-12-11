@@ -2,6 +2,17 @@
 // Per-turn reminder (one line) plus "/uto <mode>" switch handling.
 const { MODES, readMode, setMode, rules } = require('./rules');
 const emit = require('./emit');
+const fs = require('fs');
+const path = require('path');
+
+const REMIND_EVERY = 4;
+const counterFile = path.join(process.env.CLAUDE_PLUGIN_DATA || path.join(require('os').homedir(), '.claude'), '.uto-turns');
+function tick() {
+  let n = 0;
+  try { n = parseInt(fs.readFileSync(counterFile, 'utf8'), 10) || 0; } catch { /* first turn */ }
+  try { fs.writeFileSync(counterFile, String(n + 1)); } catch { /* fail open */ }
+  return n;
+}
 
 let raw = '';
 process.stdin.on('data', (c) => (raw += c));
@@ -19,7 +30,8 @@ process.stdin.on('end', () => {
       emit('UserPromptSubmit', 'UTO off. Respond normally.');
     } else {
       const mode = readMode();
-      if (mode !== 'off') emit('UserPromptSubmit', `UTO:${mode}. Terse, least code, no re-reads, capped tool output.`);
+      // Every reminder stays in history, so send one every REMIND_EVERY prompts, not each turn.
+      if (mode !== 'off' && tick() % REMIND_EVERY === 0) emit('UserPromptSubmit', `UTO:${mode}. Terse, least code, no re-reads, capped tool output.`);
     }
   } catch { /* fail open */ }
   process.exit(0);

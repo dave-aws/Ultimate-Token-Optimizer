@@ -41,7 +41,7 @@ CODE
 - Never cut validation at trust boundaries, error handling that prevents data loss, security or accessibility.
 CONTEXT
 - Grep/Glob before Read. Read large files with offset/limit. Never re-read a file you just edited or already hold.
-- Batch independent tool calls in one message. Cap Bash output (head, tail, grep -c, --quiet).
+- Batch independent tool calls in one message. Cap Bash output (head, tail, grep -c, --quiet). Long output is auto-trimmed; add "# uto:raw" to a command only when the full text is needed.
 - No text between routine tool calls; one status line per phase.
 - Subagents only when asked or for wide fan-out; ask them for a summary, not dumps.
 - Suggest /compact at a task boundary and /clear before an unrelated task.`;
