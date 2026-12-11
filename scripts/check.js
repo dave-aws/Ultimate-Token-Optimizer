@@ -67,7 +67,8 @@ assert(!fs.existsSync(path.join(tmp, '.uto-turns')), 'old state files removed on
     for (const [event, groups] of Object.entries(manifest.hooks)) {
       for (const { command } of groups.flatMap((g) => g.hooks)) {
         const out = execFileSync(bash, ['-c', command], { env: { ...env, CLAUDE_PLUGIN_ROOT: root }, input: '{}' }).toString();
-        if (out) JSON.parse(out);
+        if (event === 'PreCompact') assert(out.includes('KEEP'), 'PreCompact command from plugin.json prints plain-text instructions');
+        else if (out) JSON.parse(out);
         if (event === 'SessionStart') assert(ctx(out).includes('ULTIMATE TOKEN OPTIMIZER'), 'SessionStart command from plugin.json runs through bash');
       }
     }
@@ -227,6 +228,15 @@ const huge1 = `${'a'.repeat(40000)}END`;
 assert(compress(huge1).length < 21000 && compress(huge1).includes('chars omitted') && compress(huge1).endsWith('END'), 'giant line cut, tail kept');
 const wide = Array.from({ length: 10 }, (_, i) => `${i}${'y'.repeat(1000)}`).join('\n');
 assert(compress(wide).split('\n').every((l) => l.length < 450), 'many long lines still capped at 400');
+// Lossless tightening: JSON whitespace goes, strings and big numbers stay exactly as written.
+const { tighten } = require('../hooks/trim-bash');
+assert.strictEqual(tighten(`{\n  "id": 12345678901234567890,\n  "name": "a \\"  b",\n  "n": 1.0${' '.repeat(200)}\n}`), '{"id":12345678901234567890,"name":"a \\"  b","n":1.0}', 'JSON minified without re-serializing');
+assert.strictEqual(tighten('a  \n\n\n\nb   '), 'a\n\nb', 'trailing spaces and blank runs collapse');
+assert.strictEqual(tighten('{not json\n\n\n}'), '{not json\n\n}', 'invalid JSON is only tidied');
+const prettyJson = JSON.stringify({ items: Array.from({ length: 40 }, (_, i) => ({ id: i, title: `issue ${i}`, labels: ['a', 'b'] })) }, null, 2);
+const minJson = JSON.stringify(JSON.parse(prettyJson));
+assert.strictEqual(trimResult('gh api repos/o/r/issues', { stdout: prettyJson }).stdout, minJson, 'pretty JSON from a shell command minified');
+assert.strictEqual(trimResult('cat data.json', { stdout: prettyJson }), null, 'deliberate read of a JSON file untouched');
 const post = (cmd, stdout) => hook('trim-bash.js', JSON.stringify({ tool_input: { command: cmd }, tool_response: { stdout, stderr: '', interrupted: false, isImage: false } }));
 hook('prompt-tick.js', '{"prompt":"/uto full"}');
 assert(JSON.parse(post('npm test', long)).hookSpecificOutput.updatedToolOutput.stdout.length < long.length / 5, 'hook trims');
@@ -240,6 +250,32 @@ assert(stats.length >= 1 && stats[0].before > stats[0].after, 'trim recorded');
 const doctor = (...a) => execFileSync('node', [path.join(__dirname, 'doctor.js'), proj, ...a], { env }).toString();
 assert(doctor('--gain').includes('shell outputs trimmed'), 'doctor --gain shows measured savings');
 assert(doctor().includes('Error memory') && doctor().includes('token-optimizer not enabled'), 'doctor full report');
+
+// MCP output: minified losslessly, in the shape it came in; anything else passes through.
+{
+  const mcp = (resp, tool = 'mcp__jira__search') => {
+    const o = hook('trim-mcp.js', JSON.stringify({ tool_name: tool, tool_response: resp }));
+    return o ? JSON.parse(o).hookSpecificOutput.updatedToolOutput : null;
+  };
+  assert.strictEqual(mcp([{ type: 'text', text: prettyJson }])[0].text, minJson, 'MCP content blocks minified');
+  assert.strictEqual(mcp(prettyJson), minJson, 'MCP string minified');
+  assert.strictEqual(mcp({ content: [{ type: 'text', text: prettyJson }] })[0].text, minJson, 'MCP {content} minified');
+  const mixed = mcp([{ type: 'image', data: 'xyz', mimeType: 'image/png' }, { type: 'text', text: prettyJson }]);
+  assert(mixed[0].type === 'image' && mixed[0].data === 'xyz', 'non-text blocks kept');
+  assert.strictEqual(mcp([{ type: 'text', text: '{"a": 1}' }]), null, 'small MCP output passes through');
+  assert.strictEqual(mcp(prettyJson, 'Read'), null, 'non-MCP tools untouched');
+}
+
+// Compaction: instructions for the summary, and the current state re-injected afterwards.
+{
+  const rulesOut = hook('pre-compact.js', '{"hook_event_name":"PreCompact","trigger":"auto","custom_instructions":null}');
+  assert(rulesOut.includes('KEEP') && rulesOut.includes('DROP') && rulesOut.length < 10000, 'PreCompact prints summary instructions under the 10k cap');
+  const repo = path.join(__dirname, '..');
+  const after = ctx(hook('session-start.js', JSON.stringify({ source: 'compact', cwd: repo })));
+  assert(after.includes('AFTER COMPACTION') && after.includes('- Branch '), 'state re-injected after compaction');
+  assert(ctx(hook('session-start.js', JSON.stringify({ source: 'compact', cwd: proj }))).includes('Last check `'), 'last check re-injected after compaction');
+  assert(!ctx(hook('session-start.js', JSON.stringify({ source: 'startup', cwd: repo }))).includes('AFTER COMPACTION'), 'no state block at startup');
+}
 
 // Hook speed: every hook runs on every prompt or tool call, so each gets a budget over bare node.
 {
@@ -281,9 +317,12 @@ const logs2 = path.join(tmp, 'logs2');
 fs.mkdirSync(logs2);
 const use = (id, command) => JSON.stringify({ type: 'assistant', message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], usage: { input_tokens: 1, output_tokens: 1 } } });
 const res = (id) => JSON.stringify({ type: 'user', toolUseResult: { stdout: long, stderr: '' }, message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'x' }] } });
-fs.writeFileSync(path.join(logs2, 's.jsonl'), [use('b1', 'cat big.js'), res('b1'), use('b2', 'npm test'), res('b2')].join('\n'));
+const mcpUse = JSON.stringify({ type: 'assistant', message: { id: 'm-c1', content: [{ type: 'tool_use', id: 'c1', name: 'mcp__jira__search', input: {} }], usage: { input_tokens: 1, output_tokens: 1 } } });
+const mcpRes = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'c1', content: [{ type: 'text', text: prettyJson }] }] } });
+fs.writeFileSync(path.join(logs2, 's.jsonl'), [use('b1', 'cat big.js'), res('b1'), use('b2', 'npm test'), res('b2'), mcpUse, mcpRes].join('\n'));
 const est2 = JSON.parse(execFileSync('node', [path.join(__dirname, 'estimate.js'), logs2, '--json'], { env }).toString());
 assert(est2.shellCommands === 2 && est2.shellTrimmed === 1, 'estimator trims match the hook');
+assert(est2.mcpResults === 1 && est2.mcpTightened === 1 && est2.mcpTokensRemoved > 0, 'estimator replays MCP results through the MCP hook');
 assert('knownFixRecallRate' in est2, 'recall rate reported separately');
 
 fs.rmSync(tmp, { recursive: true, force: true });

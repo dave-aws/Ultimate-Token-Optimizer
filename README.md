@@ -5,7 +5,7 @@
 <br><br>
 
 [![check](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml/badge.svg)](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml)
-![version](https://img.shields.io/badge/version-0.9.0-d48a2c?style=flat-square)
+![version](https://img.shields.io/badge/version-0.10.0-d48a2c?style=flat-square)
 ![dependencies](https://img.shields.io/badge/dependencies-0-6a83c4?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-6a83c4?style=flat-square)
 ![vibe coded](https://img.shields.io/badge/100%25-vibe%20coded-d48a2c?style=flat-square)
@@ -60,6 +60,10 @@ I'd keep [token-optimizer](https://github.com/alexgreensh/token-optimizer) on. U
 It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, test runners and `git clone`. The command itself still runs exactly as written. Output Claude asked for on purpose, such as `cat`, `sed -n`, `grep`, `head`, `tail` or `git diff`, is left whole up to 2,000 lines. Output from a command that failed is never trimmed. If you want the full output of anything else, add `# uto:raw` to the command.
 
 **It tells you when the conversation has got too big.** Every message you send makes Claude re-read the entire conversation so far. Once that passes about 150k tokens, Claude mentions, once, that it's a good moment to `/compact` (same task) or `/clear` (new task). On my machine, three quarters of all tokens were spent in conversations that were already that big, so this is the nudge that matters most.
+
+**It makes `/compact` leave a smaller summary.** Everything after a compaction re-reads its summary on every call. UTO tells the summarizer what to keep (your goal, decisions, changed files, open errors, commands that worked, next steps) and what to drop (search results, dead ends, file contents it can re-read). Right after compaction it adds the git branch, uncommitted files and the last test result straight from disk, so the summary doesn't need to carry them. Your own `/compact` instructions still win.
+
+**It shrinks MCP output without losing anything.** Pretty-printed JSON from MCP tools, and from shell commands like `gh api`, is minified, with every string and number kept exactly as written.
 
 **It remembers what broke, and what fixed it.** When a command fails, UTO notes the command and the error line, with paths and numbers blurred out so the same problem matches next time. If the same command later passes, it records what changed: a different command, or the files edited in between. Next time the same error shows up, Claude gets the old fix straight away instead of debugging from scratch. The lessons that came up most also show at the start of each new session in that project, as a short "known pitfalls" list. If a remembered fix is handed over and the same error comes straight back, that fix is dropped and the next one that works replaces it. One-off scripts (heredocs, `node -e`) aren't recorded, and a failure seen once and never again fades after 30 days. Anything that looks like a password or API key is removed before it's saved.
 
@@ -245,7 +249,7 @@ claude plugin validate .         # manifest check
 - [x] Cost-weighted savings and a measured `/compact` estimate in `/uto estimate`
 - [x] Crash-safe lesson storage, `/uto doctor`, savings measured live, and CI on Windows
 - [ ] A proper benchmark: the same tasks run with and without UTO, comparing tokens, cost and whether the task still passes
-- [ ] Trimming for MCP tool output
+- [x] Lossless shrinking of MCP output, and smaller `/compact` summaries with state re-injected afterwards
 - [ ] Exact token counts in place of the characters ÷ 4 estimate
 
 <br>

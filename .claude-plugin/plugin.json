@@ -1,6 +1,6 @@
 {
   "name": "ultimate-token-optimizer",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "One merged token-saving mode that keeps results intact: concise output, complete and verified work, lean context. Built on caveman + ponytail rules; uses token-optimizer for measurement.",
   "author": {
     "name": "dave-aws",
@@ -72,6 +72,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; R=$(printf %s \"${CLAUDE_PLUGIN_ROOT}\" | sed 's|^/\\([a-zA-Z]\\)/|\\1:/|'); node \"$R/hooks/trim-mcp.js\"; exit 0",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
@@ -93,6 +103,17 @@
           {
             "type": "command",
             "command": "command -v node >/dev/null 2>&1 || exit 0; R=$(printf %s \"${CLAUDE_PLUGIN_ROOT}\" | sed 's|^/\\([a-zA-Z]\\)/|\\1:/|'); node \"$R/hooks/memory.js\"; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; R=$(printf %s \"${CLAUDE_PLUGIN_ROOT}\" | sed 's|^/\\([a-zA-Z]\\)/|\\1:/|'); node \"$R/hooks/pre-compact.js\"; exit 0",
             "timeout": 10
           }
         ]

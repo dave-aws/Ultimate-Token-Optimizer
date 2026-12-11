@@ -89,9 +89,34 @@ function trimResult(command, res) {
   const before = (res.stdout || '') + (res.stderr || '');
   if (DELIBERATE.test((command || '').split(/&&|\|\||;|\|/).pop()) && before.split('\n').length <= DELIBERATE_MAX) return null;
   if (typeof res.stdout !== 'string' && typeof res.stderr !== 'string') return null;
-  const stdout = compress(res.stdout || ''), stderr = compress(res.stderr || '');
+  const stdout = compress(tighten(res.stdout || '')), stderr = compress(res.stderr || '');
   if (before.length - (stdout.length + stderr.length) < MIN_SAVING) return null;
   return { stdout, stderr, interrupted: !!res.interrupted, isImage: false };
+}
+
+// Lossless shrink. Pretty-printed JSON loses the whitespace between tokens; strings and numbers are
+// copied as they are, never re-serialized, so big ids keep every digit. Other text loses trailing
+// spaces and runs of blank lines.
+function tighten(text) {
+  if (!text) return text;
+  const t = text.trim();
+  if ((t[0] === '{' || t[0] === '[') && t.length > 200) {
+    try { JSON.parse(t); return minifyJson(t); } catch { /* not one JSON value */ }
+  }
+  return text.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n');
+}
+
+function minifyJson(s) {
+  let out = '', inString = false, escaped = false;
+  for (const c of s) {
+    if (inString) {
+      out += c;
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') inString = false;
+    } else if (c === '"') { inString = true; out += c; } else if (c !== ' ' && c !== '\n' && c !== '\r' && c !== '\t') out += c;
+  }
+  return out;
 }
 
 // Measured savings for /uto gain and /uto doctor: one line per trim, rotated at 1 MB.
@@ -102,7 +127,7 @@ function record(before, after) {
   fs.appendFileSync(f, `${JSON.stringify({ t: Date.now(), before, after })}\n`);
 }
 
-module.exports = { compress, trimResult };
+module.exports = { compress, trimResult, tighten, record };
 
 if (require.main === module) {
   let raw = '';

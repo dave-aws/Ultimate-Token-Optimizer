@@ -2,6 +2,20 @@
 
 The first bullet of each version is what UTO tells you on the first prompt after updating.
 
+## 0.10.0
+- Context optimization: `/compact` now writes a tighter summary, and the current state is re-injected from disk afterwards.
+- New PreCompact hook. It tells the summarizer what to keep (goal, decisions, changed files, open
+  errors, working commands, next steps) and what to drop (search output, resolved dead ends, file
+  contents). The summary is re-read by every later call, so each line saved pays off many times.
+- After a compaction, SessionStart adds the git branch, uncommitted files and the last test result,
+  read from disk, so the summary doesn't have to carry them. Your own `/compact` instructions still
+  come first.
+- MCP tool output is shrunk without losing anything: pretty-printed JSON is minified and blank-line
+  runs collapse. Strings and numbers are copied as written, so big ids keep every digit.
+- Shell output that is one pretty-printed JSON value (`gh api`, `kubectl -o json`) is minified the
+  same way. Deliberate reads such as `cat data.json` stay untouched.
+- `/uto estimate` replays MCP results through the same code.
+
 ## 0.9.0
 - New `/uto doctor` health check and live savings in `/uto gain`; deploy checks now ignore commit messages and count shell edits.
 - Deploy check:

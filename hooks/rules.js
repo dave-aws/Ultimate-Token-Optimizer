@@ -86,4 +86,21 @@ const SUBAGENT = 'UTO: terse output. Return only the conclusion plus file:line r
 const REMIND_EVERY = 4, COMPACT_AT = 150000, NUDGE_STEP = 50000;
 const reminder = (mode) => `UTO:${mode}. Concise output, complete and verified work, no redundant reads.`;
 
-module.exports = { MODES, dataDir, resolveDataDir, readMode, setMode, writeAtomic, rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP };
+// PreCompact instructions for the compaction summary. Every call after compaction re-reads that
+// summary, so each line it doesn't need is paid for again on every later call.
+const compactRules = (mode) => `UTO compaction rules. Every later call re-reads this summary, so keep it short and exact.
+KEEP
+- The user's goal, constraints and stated preferences, verbatim where short.
+- Decisions made, one line each with the reason.
+- Files created or changed, one line each. No file contents: they can be re-read from disk.
+- Unresolved errors: the exact error line and the command that produced it.
+- Commands that worked to build, test or deploy, verbatim.
+- What was about to happen next, in order.
+DROP
+- Tool output that was read only to find something: keep what was found, as path:line.
+- Resolved errors and dead ends: one line on what not to retry.
+- Greetings, restated plans, and finished, verified steps beyond one line each.
+After compaction UTO re-injects its rules, this project's known pitfalls, the git branch, uncommitted files and the last test result. Leave those out.${mode === 'ultra' ? '\nFragments are fine.' : ''}
+If the user gave instructions for this compaction, they take priority over these.`;
+
+module.exports = { MODES, dataDir, compactRules, resolveDataDir, readMode, setMode, writeAtomic, rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP };
