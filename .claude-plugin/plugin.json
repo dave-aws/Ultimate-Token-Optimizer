@@ -9,6 +9,7 @@
   "homepage": "https://github.com/dave-aws/Ultimate-Token-Optimizer",
   "repository": "https://github.com/dave-aws/Ultimate-Token-Optimizer",
   "license": "MIT",
+  "icon": ".claude-plugin/icon.png",
   "keywords": [
     "tokens",
     "context",

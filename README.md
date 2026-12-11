@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src=".claude-plugin/icon.png" width="128" alt="Ultimate Token Optimizer icon">
+
 # Ultimate Token Optimizer
 
 **One Claude Code plugin for short answers, small code changes and a lean context window.**
@@ -150,7 +152,6 @@ CLAUDE_PLUGIN_DATA=$(mktemp -d) sh -c 'echo "{\"prompt\":\"/uto ultra\"}" | node
 - [ ] **Exact counting.** Use real tokenizer counts in place of chars/4.
 - [ ] **Audit coverage.** Measure MCP tool schemas and hook-injected text per plugin; the audit counts only descriptions today.
 - [ ] **Reminder cadence.** Try sending the per-prompt reminder every N turns, if drift stays low.
-- [ ] **Directory listing.** Add a plugin icon.
 
 ## Credits
 
