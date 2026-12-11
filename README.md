@@ -136,7 +136,7 @@ It doesn't measure shorter answers or smaller diffs. For those, caveman and pony
 | `/uto audit` | Lists your plugins by the tokens each one loads at start-up. |
 | `/uto lessons` | Lists what UTO has learned about this project. |
 | `/uto learn <note>` | Saves a note that shows at the start of future sessions here. |
-| `/uto forget <n|all>` | Removes one lesson, or all of them. |
+| `/uto forget <n>` | Removes lesson number n. `/uto forget all` removes them all. |
 | `/uto estimate` | Replays your past sessions and estimates the savings. |
 | `/uto gain` | Opens token-optimizer's savings dashboard. |
 
@@ -205,7 +205,7 @@ No. The hooks run locally, and `/uto audit` and `/uto estimate` only read files 
 
 ```
  SessionStart ───────────▶ session-start.js   the ~410-token rulebook
- UserPromptSubmit ───────▶ prompt-tick.js     /uto modes and lessons · reminder every 4th prompt · /compact nudge
+ UserPromptSubmit ───────▶ prompt-tick.js     /uto commands · reminders · /compact nudge
  PostToolUseFailure ─────▶ memory.js          remember the failure; hand back a known fix
  PreToolUse(Bash|PS) ────▶ memory.js          stop deploys when tests are stale or failing
  PostToolUse(Bash|PS) ───▶ trim-bash.js       trims long output before Claude reads it
