@@ -5,7 +5,19 @@ const path = require('path');
 const os = require('os');
 
 const MODES = ['lite', 'full', 'ultra', 'off'];
-const dataDir = process.env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), '.claude');
+// Hooks get CLAUDE_PLUGIN_DATA. Scripts run from the skill's Bash calls do not, so look for the
+// plugin's data folder the hooks use before falling back to ~/.claude.
+function resolveDataDir() {
+  if (process.env.CLAUDE_PLUGIN_DATA) return process.env.CLAUDE_PLUGIN_DATA;
+  const config = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  try {
+    const base = path.join(config, 'plugins', 'data');
+    const hit = fs.readdirSync(base).find((d) => d.startsWith('ultimate-token-optimizer'));
+    if (hit) return path.join(base, hit);
+  } catch { /* no plugin data folder */ }
+  return config;
+}
+const dataDir = resolveDataDir();
 const modeFile = path.join(dataDir, '.uto-mode');
 
 function readMode() {
@@ -15,9 +27,26 @@ function readMode() {
   } catch { return 'full'; }
 }
 
+// Write to a temp file, then rename it into place, so a concurrent reader never sees a half-written
+// file. Parallel tool calls run several hooks at once. Windows can refuse the rename while another
+// process has the target open, so retry briefly, then throw (every caller fails open).
+function writeAtomic(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, data);
+  for (let i = 0; ; i++) {
+    try { return fs.renameSync(tmp, file); } catch (e) {
+      if (i >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) {
+        try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+        throw e;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (i + 1));
+    }
+  }
+}
+
 function setMode(m) {
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(modeFile, m);
+  writeAtomic(modeFile, m);
 }
 
 const VOICE = {
@@ -57,4 +86,21 @@ const SUBAGENT = 'UTO: terse output. Return only the conclusion plus file:line r
 const REMIND_EVERY = 4, COMPACT_AT = 150000, NUDGE_STEP = 50000;
 const reminder = (mode) => `UTO:${mode}. Concise output, complete and verified work, no redundant reads.`;
 
-module.exports = { MODES, readMode, setMode, rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP };
+// PreCompact instructions for the compaction summary. Every call after compaction re-reads that
+// summary, so each line it doesn't need is paid for again on every later call.
+const compactRules = (mode) => `UTO compaction rules. Every later call re-reads this summary, so keep it short and exact.
+KEEP
+- The user's goal, constraints and stated preferences, verbatim where short.
+- Decisions made, one line each with the reason.
+- Files created or changed, one line each. No file contents: they can be re-read from disk.
+- Unresolved errors: the exact error line and the command that produced it.
+- Commands that worked to build, test or deploy, verbatim.
+- What was about to happen next, in order.
+DROP
+- Tool output that was read only to find something: keep what was found, as path:line.
+- Resolved errors and dead ends: one line on what not to retry.
+- Greetings, restated plans, and finished, verified steps beyond one line each.
+After compaction UTO re-injects its rules, this project's known pitfalls, the git branch, uncommitted files and the last test result. Leave those out.${mode === 'ultra' ? '\nFragments are fine.' : ''}
+If the user gave instructions for this compaction, they take priority over these.`;
+
+module.exports = { MODES, dataDir, compactRules, resolveDataDir, readMode, setMode, writeAtomic, rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP };

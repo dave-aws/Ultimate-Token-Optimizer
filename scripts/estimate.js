@@ -11,6 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { trimResult } = require('../hooks/trim-bash');
+const { trimMcp, size: mcpSize } = require('../hooks/trim-mcp');
 const { rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP } = require('../hooks/rules');
 // Replay error memory into a throwaway store, never the real one.
 const memDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uto-est-'));
@@ -54,7 +55,7 @@ function session(file) {
     if (!line) continue;
     try { recs.push(JSON.parse(line)); } catch { /* partial line */ }
   }
-  const commands = new Map();
+  const commands = new Map(), names = new Map();
   const seenCalls = new Set();
   const events = []; // in order: {kind:'call'|'prompt'|'subagent'|'shell', ...}
   let input = 0, output = 0, bigCalls = 0, bigInput = 0, cost = 0;
@@ -63,6 +64,7 @@ function session(file) {
       for (const b of o.message.content || []) {
         if (b.type !== 'tool_use') continue;
         commands.set(b.id, b.input?.command || '');
+        names.set(b.id, b.name);
         if (b.name === 'Agent' || b.name === 'Task') events.push({ kind: 'subagent' });
       }
       const u = o.message.usage, id = o.message.id;
@@ -87,6 +89,13 @@ function session(file) {
       const before = (r.stdout || '').length + (r.stderr || '').length;
       const saved = trimmed ? tok(before - trimmed.stdout.length - trimmed.stderr.length) : 0;
       events.push({ kind: 'shell', before: tok(before), saved });
+    } else if (o.type === 'user' && Array.isArray(o.message?.content)) {
+      // MCP results, through the same function as hooks/trim-mcp.js.
+      for (const b of o.message.content) {
+        if (b.type !== 'tool_result' || !String(names.get(b.tool_use_id) || '').startsWith('mcp__')) continue;
+        const updated = trimMcp(b.content), before = mcpSize(b.content);
+        events.push({ kind: 'mcp', before: tok(before), saved: updated ? tok(before - mcpSize(updated)) : 0 });
+      }
     }
   }
 
@@ -124,7 +133,7 @@ function session(file) {
     else if (events[i].kind === 'call') left++;
     events[i].left = left;
   }
-  let prompts = 0, subagents = 0, shells = 0, trimmed = 0, trimSaved = 0, trimReads = 0, reminderReads = 0;
+  let prompts = 0, subagents = 0, shells = 0, trimmed = 0, trimSaved = 0, trimReads = 0, reminderReads = 0, mcps = 0, mcpTrimmed = 0, mcpSaved = 0;
   for (const e of events) {
     if (e.kind === 'compact') prompts = 0;
     else if (e.kind === 'call') {
@@ -135,11 +144,14 @@ function session(file) {
     else if (e.kind === 'shell') {
       shells++;
       if (e.saved > 0) { trimmed++; trimSaved += e.saved; trimReads += e.saved * Math.max(e.left, 1); }
+    } else if (e.kind === 'mcp') {
+      mcps++;
+      if (e.saved > 0) { mcpTrimmed++; mcpSaved += e.saved; trimSaved += e.saved; trimReads += e.saved * Math.max(e.left, 1); }
     }
   }
   return {
     events, cost,
-    calls, prompts: events.filter((e) => e.kind === 'prompt').length, compactions: events.filter((e) => e.kind === 'compact').length, subagents, shells, trimmed, input, output,
+    calls, prompts: events.filter((e) => e.kind === 'prompt').length, compactions: events.filter((e) => e.kind === 'compact').length, subagents, shells, trimmed, mcps, mcpTrimmed, mcpSaved, input, output,
     trimSaved, trimReads,
     startReads: (OLD.start - NEW.start) * calls,
     reminderReads,
@@ -192,7 +204,7 @@ for (const s of sessions) {
 }
 
 const sum = (k) => sessions.reduce((a, s) => a + s[k], 0);
-const T = Object.fromEntries(['calls', 'prompts', 'subagents', 'shells', 'trimmed', 'input', 'output', 'trimSaved', 'trimReads', 'startReads', 'reminderReads', 'subagentSaved', 'bigCalls', 'bigInput', 'failures', 'repeats', 'recalled', 'deployBlocked', 'cost', 'compactRaw', 'compactCost', 'compactions2'].map((k) => [k, sum(k)]));
+const T = Object.fromEntries(['calls', 'prompts', 'subagents', 'shells', 'trimmed', 'mcps', 'mcpTrimmed', 'mcpSaved', 'input', 'output', 'trimSaved', 'trimReads', 'startReads', 'reminderReads', 'subagentSaved', 'bigCalls', 'bigInput', 'failures', 'repeats', 'recalled', 'deployBlocked', 'cost', 'compactRaw', 'compactCost', 'compactions2'].map((k) => [k, sum(k)]));
 const vsStack = T.trimReads + T.startReads + T.reminderReads + T.subagentSaved;
 // Against no token plugin at all, UTO's own rules are a cost: its block is re-read every call.
 const utoCost = NEW.start * T.calls + sessions.reduce((a, s) => a + NEW.perPrompt * s.prompts * s.calls / 2, 0) + NEW.subagent * T.subagents;
@@ -208,14 +220,14 @@ const vsStackCost = weigh(stackOnce, vsStack);
 const vsNothingCost = weigh(T.trimSaved, T.trimReads) - weigh(NEW.start * n + NEW.perPrompt * T.prompts + NEW.subagent * T.subagents, utoCost);
 
 const report = {
-  sessions: n, apiCalls: T.calls, prompts: T.prompts, subagents: T.subagents, shellCommands: T.shells, shellTrimmed: T.trimmed,
+  sessions: n, apiCalls: T.calls, prompts: T.prompts, subagents: T.subagents, shellCommands: T.shells, shellTrimmed: T.trimmed, mcpResults: T.mcps, mcpTightened: T.mcpTrimmed, mcpTokensRemoved: Math.round(T.mcpSaved),
   inputTokensProcessed: T.input, outputTokens: T.output,
   trimmingTokensRemoved: Math.round(T.trimSaved), trimmingReadsAvoided: Math.round(T.trimReads),
   vsCavemanPonytail: Math.round(vsStack), vsNoPlugin: Math.round(vsNothing),
   costUnits: Math.round(T.cost), vsCavemanPonytailCost: Math.round(vsStackCost), vsNoPluginCost: Math.round(vsNothingCost),
   postCompactContext: POST, compactSummary: SUMMARY, nudgeCompactions: T.compactions2, compactAtNudgeTokens: Math.round(T.compactRaw), compactAtNudgeCost: Math.round(T.compactCost),
   callsOver150k: T.bigCalls, inputInCallsOver150k: T.bigInput,
-  shellFailures: T.failures, repeatFailures: T.repeats, knownFixRecalled: T.recalled, deploysBlocked: T.deployBlocked,
+  shellFailures: T.failures, repeatFailures: T.repeats, knownFixRecalled: T.recalled, knownFixRecallRate: T.repeats ? T.recalled / T.repeats : 0, deploysBlocked: T.deployBlocked,
 };
 if (asJson) { console.log(JSON.stringify(report, null, 2)); process.exit(0); }
 
@@ -227,8 +239,9 @@ Your usage
   cost-weighted: ${fmt(T.cost)} fresh-input-token equivalents (cache read 0.1x, cache write 1.25x, output 5x)
   per session: ~${fmt(T.calls / n)} calls, ~${fmt(T.prompts / n)} prompts, ~${fmt(T.input / n)} input tokens
 
-Shell trimming
-  ${fmt(T.trimmed)} of ${fmt(T.shells)} outputs would be trimmed, removing ${fmt(T.trimSaved)} tokens
+Shell and MCP output trimming
+  ${fmt(T.trimmed)} of ${fmt(T.shells)} outputs would be trimmed; with MCP, ${fmt(T.trimSaved)} tokens removed in all
+  ${fmt(T.mcpTrimmed)} of ${fmt(T.mcps)} MCP results would be minified losslessly, removing ${fmt(T.mcpSaved)} tokens (included above)
   those tokens would have been re-read ${fmt(T.trimReads)} times by later calls (${pct(T.trimReads)} of input)
 
 Estimated input tokens saved
@@ -241,6 +254,7 @@ Estimated input tokens saved
 Error memory (replayed oldest session first)
   ${fmt(T.failures)} shell commands failed; ${fmt(T.repeats)} were repeats of an earlier failure in the same project.
   ${fmt(T.recalled)} times, a fix was already known and would have been handed to Claude straight away.
+  Recall rate: ${T.repeats ? Math.round((T.recalled / T.repeats) * 100) : 0}% of repeat failures came with a known fix. Its value is debugging rounds saved, not tokens, so it is not in the totals above.
   ${fmt(T.deployBlocked)} deploy/push commands would have been stopped for a stale or failing check.
 
 Big contexts (where the /compact nudge fires)

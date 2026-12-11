@@ -2,9 +2,19 @@ name: check
 on: [push, pull_request]
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # Windows matters most: hook commands rewrite Git Bash paths, and check.js runs every
+    # plugin.json command through Git Bash there.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [18, 22]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with: { node-version: '${{ matrix.node }}' }
       - run: node scripts/check.js
+      - if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: node scripts/version-check.js "origin/${{ github.base_ref }}"

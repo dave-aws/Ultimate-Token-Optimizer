@@ -1,21 +1,47 @@
 #!/usr/bin/env node
 // Per-turn reminder (one line), context-size nudge, and "/uto <mode>" switch handling.
-const { MODES, readMode, setMode, rules, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP } = require('./rules');
+const { MODES, dataDir, readMode, setMode, writeAtomic, rules, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP } = require('./rules');
 const emit = require('./emit');
 const fs = require('fs');
 const path = require('path');
 
-const dataDir = process.env.CLAUDE_PLUGIN_DATA || path.join(require('os').homedir(), '.claude');
-const counterFile = path.join(dataDir, '.uto-turns');
-const nudgeFile = path.join(dataDir, '.uto-nudge');
+// Per-session prompt count and last nudge size, keyed by session_id, so sessions open side by side
+// each keep their own reminder rhythm. Entries unused for a week are pruned on write.
+const stateFile = path.join(dataDir, '.uto-session.json');
+const versionFile = path.join(dataDir, '.uto-version');
+const WEEK = 7 * 864e5;
 // Every API call re-reads the whole context, so a big context costs on every call.
 // Past COMPACT_AT tokens, nudge once, then again each NUDGE_STEP more.
 
-function tick() {
-  let n = 0;
-  try { n = parseInt(fs.readFileSync(counterFile, 'utf8'), 10) || 0; } catch { /* first turn */ }
-  try { fs.writeFileSync(counterFile, String(n + 1)); } catch { /* fail open */ }
-  return n;
+function loadState() {
+  try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')) || {}; } catch { return {}; }
+}
+
+function saveState(all) {
+  const now = Date.now();
+  for (const k of Object.keys(all)) if (now - (all[k].at || 0) > WEEK) delete all[k];
+  try { writeAtomic(stateFile, JSON.stringify(all)); } catch { /* fail open */ }
+}
+
+// One line the first prompt after an update, from the new version's first CHANGELOG bullet.
+// A fresh install records its version silently.
+function upgradeNote() {
+  const root = path.join(__dirname, '..');
+  const v = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8')).version;
+  let seen = '';
+  try { seen = fs.readFileSync(versionFile, 'utf8').trim(); } catch { /* fresh install */ }
+  if (seen === v) return '';
+  writeAtomic(versionFile, v);
+  // State files replaced by .uto-session.json in 0.9.0.
+  for (const old of ['.uto-turns', '.uto-nudge']) try { fs.unlinkSync(path.join(dataDir, old)); } catch { /* gone */ }
+  if (!seen) return '';
+  let what = '';
+  try {
+    const section = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').split(/^## /m).find((s) => s.startsWith(`${v}\n`) || s.startsWith(`${v}\r\n`));
+    const bullet = section && section.split(/\r?\n- /)[1];
+    if (bullet) what = `: ${bullet.replace(/\s+/g, ' ').split(/\.\s/)[0].replace(/\.$/, '')}`;
+  } catch { /* no changelog */ }
+  return `UTO was updated from ${seen} to ${v}${what}. Tell the user in one line at the end of your answer.`;
 }
 
 // Current context size = last main-thread API call's input (fresh + cache read + cache write).
@@ -40,14 +66,12 @@ function contextTokens(transcript) {
   return 0;
 }
 
-function nudge(input) {
+function nudge(input, s) {
   if (!input.transcript_path) return '';
   const ctx = contextTokens(input.transcript_path);
   if (ctx < COMPACT_AT) return '';
-  let last = { session: '', at: 0 };
-  try { last = JSON.parse(fs.readFileSync(nudgeFile, 'utf8')); } catch { /* none yet */ }
-  if (last.session === input.session_id && ctx < last.at + NUDGE_STEP) return '';
-  fs.writeFileSync(nudgeFile, JSON.stringify({ session: input.session_id, at: ctx }));
+  if (s.nudgeAt && ctx < s.nudgeAt + NUDGE_STEP) return '';
+  s.nudgeAt = ctx;
   return `UTO: context is ~${Math.round(ctx / 1000)}k tokens and every call re-reads all of it. In one line at the end of your answer, suggest /compact (same task) or /clear (new task).`;
 }
 
@@ -81,9 +105,16 @@ process.stdin.on('end', () => {
       const mode = readMode();
       if (mode === 'off') return process.exit(0);
       const parts = [];
+      const all = loadState(), id = input.session_id || '';
+      const s = all[id] || { turns: 0, nudgeAt: 0 };
       // Every reminder stays in history, so send one every REMIND_EVERY prompts, not each turn.
-      if (tick() % REMIND_EVERY === 0) parts.push(reminder(mode));
-      try { const n = nudge(input); if (n) parts.push(n); } catch { /* fail open */ }
+      if (s.turns % REMIND_EVERY === 0) parts.push(reminder(mode));
+      s.turns++;
+      try { const n = nudge(input, s); if (n) parts.push(n); } catch { /* fail open */ }
+      try { const u = upgradeNote(); if (u) parts.push(u); } catch { /* fail open */ }
+      s.at = Date.now();
+      all[id] = s;
+      saveState(all);
       if (parts.length) emit('UserPromptSubmit', parts.join('\n'));
     }
   } catch { /* fail open */ }

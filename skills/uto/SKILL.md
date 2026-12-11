@@ -10,12 +10,13 @@ The rules are injected by the plugin's SessionStart hook and refreshed each turn
 ## Commands
 
 - `/uto lite|full|ultra|off`: the UserPromptSubmit hook already saved the mode and injected the new rules. Confirm in one line. `stop uto` or `normal mode` also turns it off.
-- `/uto status`: report the mode from `${CLAUDE_PLUGIN_DATA}/.uto-mode` (default `full`). Then check that token-optimizer is enabled in `~/.claude/settings.json` `enabledPlugins`, because UTO relies on its read-cache, refetch-guard and compaction hooks. Report both in two lines.
+- `/uto status`: report the mode from the `Mode:` line of `node "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.js"` (default `full`). Then check that token-optimizer is enabled in `~/.claude/settings.json` `enabledPlugins`, because UTO relies on its read-cache, refetch-guard and compaction hooks. Report both in two lines.
 - `/uto audit`: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/startup-audit.js"` and show its table. Then propose trims one plugin at a time. **Never disable a plugin without the user's explicit yes for that plugin.** If caveman or ponytail hooks are still on, say they duplicate UTO's rules and offer to disable them.
 - `/uto lessons`, `/uto learn <text>`, `/uto forget <n|all>`: the UserPromptSubmit hook already ran these and injected the result. Show it verbatim and add nothing.
 - If a Bash or PowerShell command is denied with a "UTO:" reason before a deploy or push, run the named check first. Retry with the comment `# uto:ship` only if the user explicitly wants to ship anyway.
 - `/uto estimate`: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/estimate.js"`. It replays the user's local session logs, read-only. Show its report as is, then give the one biggest lever in one line. When big contexts dominate, that lever is compacting earlier.
-- `/uto gain`: invoke the `token-optimizer:token-dashboard` skill. Do not reimplement measurement.
+- `/uto gain`: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.js" --gain` and show its lines (savings measured by UTO's trim hook on this machine). Then invoke the `token-optimizer:token-dashboard` skill for everything else. Do not reimplement measurement.
+- `/uto doctor`: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.js"` and show its report as is. It only reads. For each line marked `!` or `?`, give the fix in one line; never run `/uto forget` or delete cached versions without the user's yes.
 
 ## Levels
 
