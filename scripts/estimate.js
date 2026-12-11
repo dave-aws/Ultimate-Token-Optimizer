@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const { trimResult } = require('../hooks/trim-bash');
 const { trimMcp, size: mcpSize } = require('../hooks/trim-mcp');
-const { rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP } = require('../hooks/rules');
+const { rules, SUBAGENT, reminder, REMIND_EVERY, WINDOW, nudgeLimits } = require('../hooks/rules');
 // Replay error memory into a throwaway store, never the real one.
 const memDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uto-est-'));
 process.env.CLAUDE_PLUGIN_DATA = memDir;
@@ -186,14 +186,16 @@ const SUMMARY = Math.max(POST - (firsts.length ? median(firsts) : 0), 2000);
 // is smaller by what that compaction removed, until a real compaction. Each simulated compaction is
 // charged as one extra call that reads the context, writes a SUMMARY and caches the new POST-sized context.
 for (const s of sessions) {
-  let offset = 0, lastAt = -Infinity;
+  let offset = 0, lastAt = -Infinity, big = false;
   s.compactRaw = 0; s.compactCost = 0; s.compactions2 = 0;
   for (const e of s.events) {
     if (e.kind === 'compact') { offset = 0; lastAt = -Infinity; continue; }
     if (e.kind !== 'call' || !e.main) continue;
     const sim = e.ctx - offset;
+    if (e.ctx > WINDOW) big = true; // as prompt-tick.js decides it, from the real context size
+    const { at, step } = nudgeLimits(big);
     s.compactRaw += offset; s.compactCost += offset * W.read;
-    if (sim >= COMPACT_AT && sim >= lastAt + NUDGE_STEP && sim > POST) {
+    if (sim >= at && sim >= lastAt + step && sim > POST) {
       s.compactions2++;
       s.compactRaw -= sim + SUMMARY;
       s.compactCost -= sim * W.read + SUMMARY * W.out + POST * W.write;

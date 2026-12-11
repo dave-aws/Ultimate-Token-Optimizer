@@ -2,6 +2,34 @@
 
 The first bullet of each version is what UTO tells you on the first prompt after updating.
 
+## 0.11.0
+- Guards and leaner context: UTO now stops destructive commands, leaked secrets, retry loops and wasteful reads, and keeps answers shorter.
+- Destructive commands are denied until you confirm: `rm -rf` of `/`, `~` or `.`, `git reset --hard`
+  over uncommitted work, `git clean -f`, `--no-verify`, force pushes to main/master, `kubectl delete`,
+  `terraform destroy`, `docker compose down -v`, SQL `DROP TABLE`, `dd` to a disk. Claude asks you,
+  then reruns with `# uto:allow`.
+- A prompt holding a real-looking API key or private key is blocked before it reaches the transcript.
+  Writing one into a source file is denied; `.env`, key files and test files are fine.
+- Loop guard: the same failure 3 times in a session tells Claude to change the approach; 5 times
+  tells it to stop and ask you.
+- Whole reads of `node_modules`, caches, lockfiles, source maps, minified files, git-ignored build
+  output and anything in a project `.claudeignore` (gitignore syntax) are denied with a pointer to Grep.
+  A Read with `offset` or `limit` still goes through.
+- The `/compact` nudge knows the context window: 150k on 200k windows, 300k (then every +100k) on 1M
+  windows, which used to be nudged at 15% full.
+- Re-read guard: reading a whole file again that hasn't changed is stopped once, since its content
+  is still in context. Edits, line ranges, subagents and compaction let it through.
+- Big-file guard: a whole read of a file over ~15k tokens is stopped once, with a pointer to Grep and
+  offset/limit.
+- After compaction, open tasks and the files edited this session come back from the transcript, so
+  the summary no longer carries them.
+- Talk less, think simpler, same results: the final reply is the result plus what you need to act,
+  with no recap of steps; reasoning is sized to the task; "done" must cite the test or build result.
+  A reply over ~350 words of prose (200 in ultra, code excluded) gets a one-line note on the next
+  prompt. The rule block is ~578 tokens.
+- Commands run through RTK are not trimmed a second time.
+- Ideas adapted from claude-god-mode (MIT); see NOTICE.
+
 ## 0.10.0
 - Context optimization: `/compact` now writes a tighter summary, and the current state is re-injected from disk afterwards.
 - New PreCompact hook. It tells the summarizer what to keep (goal, decisions, changed files, open

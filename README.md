@@ -5,7 +5,7 @@
 <br><br>
 
 [![check](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml/badge.svg)](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml)
-![version](https://img.shields.io/badge/version-0.10.0-d48a2c?style=flat-square)
+![version](https://img.shields.io/badge/version-0.11.0-d48a2c?style=flat-square)
 ![dependencies](https://img.shields.io/badge/dependencies-0-6a83c4?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-6a83c4?style=flat-square)
 ![vibe coded](https://img.shields.io/badge/100%25-vibe%20coded-d48a2c?style=flat-square)
@@ -50,7 +50,7 @@ I'd keep [token-optimizer](https://github.com/alexgreensh/token-optimizer) on. U
 
 ## What it does
 
-**It keeps one short rulebook instead of three long ones.** Claude is told to answer first and skip the filler, to make the smallest change that fully works, to search before reading files and not to re-read a file that hasn't changed. One rule outranks all the others: results come first. Claude still reads what the task needs, runs the tests or build before saying it's done, and spends tokens whenever saving them would risk a wrong answer. It cuts words, never content: code, error messages, paths, numbers, warnings, caveats, steps and every "not" stay. Before editing, Claude reads the code it changes and its callers, matches the repo's style, fixes the root cause, and never weakens or skips a test to make it pass. The whole thing is about 520 tokens.
+**It keeps one short rulebook instead of three long ones.** Claude is told to answer first and skip the filler, to make the smallest change that fully works, to search before reading files and not to re-read a file that hasn't changed. One rule outranks all the others: results come first. Claude still reads what the task needs, runs the tests or build before saying it's done, and spends tokens whenever saving them would risk a wrong answer. It cuts words, never content: code, error messages, paths, numbers, warnings, caveats, steps and every "not" stay. Before editing, Claude reads the code it changes and its callers, matches the repo's style, fixes the root cause, and never weakens or skips a test to make it pass. The whole thing is about 580 tokens.
 
 **It trims long command output before Claude reads it.** When a command prints hundreds of lines, Claude rarely needs all of them, but every line stays in the conversation and gets re-sent on every later turn. UTO keeps:
 - the start and the end of the output,
@@ -59,7 +59,7 @@ I'd keep [token-optimizer](https://github.com/alexgreensh/token-optimizer) on. U
 
 It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, test runners and `git clone`. The command itself still runs exactly as written. Output Claude asked for on purpose, such as `cat`, `sed -n`, `grep`, `head`, `tail` or `git diff`, is left whole up to 2,000 lines. Output from a command that failed is never trimmed. If you want the full output of anything else, add `# uto:raw` to the command.
 
-**It tells you when the conversation has got too big.** Every message you send makes Claude re-read the entire conversation so far. Once that passes about 150k tokens, Claude mentions, once, that it's a good moment to `/compact` (same task) or `/clear` (new task). On my machine, three quarters of all tokens were spent in conversations that were already that big, so this is the nudge that matters most.
+**It tells you when the conversation has got too big.** Every message you send makes Claude re-read the entire conversation so far. Once that passes about 150k tokens (300k on a 1M-token window), Claude mentions, once, that it's a good moment to `/compact` (same task) or `/clear` (new task). On my machine, three quarters of all tokens were spent in conversations that were already that big, so this is the nudge that matters most.
 
 **It makes `/compact` leave a smaller summary.** Everything after a compaction re-reads its summary on every call. UTO tells the summarizer what to keep (your goal, decisions, changed files, open errors, commands that worked, next steps) and what to drop (search results, dead ends, file contents it can re-read). Right after compaction it adds the git branch, uncommitted files and the last test result straight from disk, so the summary doesn't need to carry them. Your own `/compact` instructions still win.
 
@@ -68,6 +68,20 @@ It also strips colour codes, collapses progress bars and folds repeated lines. I
 **It remembers what broke, and what fixed it.** When a command fails, UTO notes the command and the error line, with paths and numbers blurred out so the same problem matches next time. If the same command later passes, it records what changed: a different command, or the files edited in between. Next time the same error shows up, Claude gets the old fix straight away instead of debugging from scratch. The lessons that came up most also show at the start of each new session in that project, as a short "known pitfalls" list. If a remembered fix is handed over and the same error comes straight back, that fix is dropped and the next one that works replaces it. One-off scripts (heredocs, `node -e`) aren't recorded, and a failure seen once and never again fades after 30 days. Anything that looks like a password or API key is removed before it's saved.
 
 **It won't let a broken build ship.** Before `git push`, `npm publish`, `vercel`, `fly deploy`, `terraform apply` and similar commands, UTO checks whether your tests or build have passed since the last code change. If they haven't, or the last run failed, it stops the command and asks Claude to run the check first. A failed deploy usually costs far more tokens to clean up than a test run does. Editing docs doesn't count as a code change, but edits made through the shell (`sed -i`, `> file`, `git pull`) do. Deploy words inside a commit message or a heredoc are ignored. If you really want to ship anyway, tell Claude and it will add `# uto:ship` to the command.
+
+**It asks before anything destructive.** `rm -rf` of `/`, `~` or the whole folder, `git reset --hard` over uncommitted work, `git clean -f`, `--no-verify`, force pushes to main or master, `kubectl delete`, `terraform destroy`, `docker compose down -v`, SQL `DROP TABLE` and `dd` to a disk are stopped until you say yes. Claude then reruns the command with `# uto:allow`. Words inside a commit message don't count, and `--force-with-lease` on a feature branch is fine.
+
+**It keeps keys out of the conversation.** A prompt with something that looks like a real API key, token or private key is blocked before it's sent, because the conversation is saved to disk and re-sent on every call. Writing a key into a source file is stopped too, with a pointer to an environment variable. `.env` files, key files, tests and documentation examples like `AKIAIOSFODNN7EXAMPLE` are left alone. Add `uto:allow` to a prompt to send it anyway.
+
+**It breaks retry loops.** When the same command fails with the same error 3 times in a session, Claude is told to stop and change the approach. At 5, it stops and asks you.
+
+**It won't read generated files whole.** Reading all of `node_modules`, a cache, a lockfile, a source map, a minified file or git-ignored build output costs thousands of tokens for little. UTO points Claude to Grep instead. List your own folders or files in a `.claudeignore` at the project root, in `.gitignore` syntax, and they're treated the same way. A Read with a line range still goes through.
+
+**It doesn't read the same file twice.** If Claude tries to read a whole file again that hasn't changed, it's told the content is still in its context. After an edit, a compaction, or in a subagent, the read goes through. A whole read of a file over about 15k tokens is stopped once too, with a pointer to Grep and line ranges. Both only stop the first try, so Claude can always get the file if it really needs it.
+
+**It keeps answers short without cutting corners.** Claude's final reply is the result and what you need to act on: no recap of every step, no narrated reasoning. It's told to think as hard as the task needs, not harder, and to back "done" with the actual test or build result. If an answer still runs past about 350 words of prose (code doesn't count), the next prompt carries a one-line note to keep it shorter.
+
+**It remembers your tasks across `/compact`.** After a compaction, UTO re-adds your open tasks and the files edited in this session from the saved conversation, so the summary doesn't have to carry them.
 
 **You can teach it things.** `/uto learn always run migrations before the tests` saves a note for this project, and it shows up at the start of every future session there. `/uto lessons` lists what it knows, and `/uto forget 3` or `/uto forget all` cleans up. These commands are handled before Claude reads your message, so they cost almost no tokens.
 
@@ -215,12 +229,13 @@ No. The hooks run locally, and `/uto audit`, `/uto estimate` and `/uto doctor` o
 ## How it fits together
 
 ```
- SessionStart ───────────▶ session-start.js   the ~520-token rulebook · known pitfalls
-                                              after /compact: branch, changed files, last test
- UserPromptSubmit ───────▶ prompt-tick.js     /uto commands · reminders · /compact nudge
+ SessionStart ───────────▶ session-start.js   the ~580-token rulebook · known pitfalls
+                                              after /compact: branch, changed files, open tasks, last test
+ UserPromptSubmit ───────▶ prompt-tick.js     /uto commands · reminders · /compact nudge · secret block
  PreCompact ─────────────▶ pre-compact.js     what the /compact summary keeps and drops
- PostToolUseFailure ─────▶ memory.js          remember the failure; hand back a known fix
- PreToolUse(Bash|PS) ────▶ memory.js          stop deploys when tests are stale or failing
+ PostToolUseFailure ─────▶ memory.js          remember the failure; hand back a known fix; loop guard
+ PreToolUse ─────────────▶ guard.js           destructive commands · secrets in files · generated-file
+                                              reads · unchanged re-reads · big reads · stale-test deploys
  PostToolUse(Bash|PS) ───▶ trim-bash.js       trims long output before Claude reads it
  PostToolUse(mcp__*) ────▶ trim-mcp.js        minifies MCP output, losing nothing
  SubagentStart ──────────▶ subagent-start.js  three lines for subagents
@@ -259,6 +274,8 @@ claude plugin validate .         # manifest check
 - [x] Crash-safe lesson storage, `/uto doctor`, savings measured live, and CI on Windows
 - [ ] A proper benchmark: the same tasks run with and without UTO, comparing tokens, cost and whether the task still passes
 - [x] Lossless shrinking of MCP output, and smaller `/compact` summaries with state re-injected afterwards
+- [x] Guards for destructive commands, secrets, retry loops and generated-file reads; a window-aware `/compact` nudge
+- [x] Re-read and big-read guards, tasks and edited files kept across `/compact`, shorter replies with proof of done
 - [ ] Exact token counts in place of the characters ÷ 4 estimate
 
 <br>
@@ -270,5 +287,6 @@ UTO stands on other people's work:
 - The code rules are adapted from **[ponytail](https://github.com/DietrichGebert/ponytail)** by Dietrich Gebert (MIT).
 - **[token-optimizer](https://github.com/alexgreensh/token-optimizer)** by Alex Greenshpun does the measuring and caching. UTO calls it but doesn't include any of its code.
 - The idea of trimming shell output came from RTK (Rust Token Killer).
+- The guards, the loop guard, `.claudeignore` and the window-aware nudge adapt ideas from **[claude-god-mode](https://github.com/Itachi-1824/claude-god-mode)** (MIT), rewritten in plain Node.
 
 See [`NOTICE`](NOTICE). UTO is released under the [MIT license](LICENSE).

@@ -34,9 +34,24 @@ const transcript = path.join(tmp, 't.jsonl');
 const usage = (n) => JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 1, cache_read_input_tokens: n, cache_creation_input_tokens: 0 } } }) + '\n';
 const said = (n) => { fs.appendFileSync(transcript, usage(n)); return ctx(hook('prompt-tick.js', JSON.stringify({ prompt: 'go', session_id: 's1', transcript_path: transcript }))); };
 assert(!said(90000).includes('context is'), 'no nudge under 150k');
-assert(said(160000).includes('context is ~160k'), 'nudge past 150k');
+assert(said(150000).includes('context is ~150k'), 'nudge at 150k');
 assert(!said(180000).includes('context is'), 'no repeat within +50k');
-assert(said(215000).includes('context is ~215k'), 'nudge again after +50k');
+// Past 200k the window must be 1M: the next nudge waits for 300k, then +100k.
+assert(!said(260000).includes('context is'), '1M window: no nudge under 300k');
+assert(said(310000).includes('context is ~310k'), '1M window: nudge past 300k');
+assert(!said(390000).includes('context is'), '1M window: no repeat within +100k');
+assert(said(420000).includes('context is ~420k'), '1M window: nudge again after +100k');
+// A [1m] model at SessionStart skips the 150k nudge.
+hook('session-start.js', JSON.stringify({ session_id: 's1m', model: 'claude-opus-5-5[1m]', source: 'startup' }));
+const said1m = (n) => { fs.appendFileSync(transcript, usage(n)); return ctx(hook('prompt-tick.js', JSON.stringify({ prompt: 'go', session_id: 's1m', transcript_path: transcript }))); };
+assert(!said1m(160000).includes('context is'), '[1m] model: no nudge at 160k');
+
+// A prompt carrying a real-looking key is blocked before it reaches the transcript.
+const fakeKey = 'AKIA' + '7Q'.repeat(8); // built at runtime so this file holds no key-shaped string
+const blocked = JSON.parse(hook('prompt-tick.js', JSON.stringify({ prompt: `use ${fakeKey} for s3` })) || '{}');
+assert(blocked.decision === 'block' && blocked.reason.includes('AWS access key'), 'secret prompt blocked');
+assert(!hook('prompt-tick.js', JSON.stringify({ prompt: `use ${fakeKey} uto:allow` })).includes('block'), 'uto:allow sends it');
+assert(!hook('prompt-tick.js', JSON.stringify({ prompt: 'docs key AKIAIOSFODNN7EXAMPLE' })).includes('block'), 'documentation key allowed');
 
 // Sessions open side by side keep their own reminder rhythm.
 const turn = (sid) => Boolean(ctx(hook('prompt-tick.js', JSON.stringify({ prompt: 'go', session_id: sid }))));
@@ -82,8 +97,11 @@ const mem = (event, tool, extra) => hook('memory.js', JSON.stringify({ hook_even
 const fail = (cmd, error) => mem('PostToolUseFailure', 'Bash', { tool_input: { command: cmd }, error });
 const pass = (cmd) => mem('PostToolUse', 'Bash', { tool_input: { command: cmd }, tool_response: { stdout: 'ok', stderr: '' } });
 const edit = (file) => mem('PostToolUse', 'Edit', { tool_input: { file_path: path.join(proj, file) } });
-const pre = (cmd) => mem('PreToolUse', 'Bash', { tool_input: { command: cmd } });
-const denied = (cmd) => { const o = pre(cmd); return o ? JSON.parse(o).hookSpecificOutput.permissionDecisionReason : ''; };
+// PreToolUse runs guard.js, which runs its own guards, then memory.js's deploy check.
+const guard = (tool, ti) => hook('guard.js', JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, cwd: proj, session_id: 's1', tool_input: ti }));
+const pre = (cmd) => guard('Bash', { command: cmd });
+const reason = (o) => (o ? JSON.parse(o).hookSpecificOutput.permissionDecisionReason : '');
+const denied = (cmd) => reason(pre(cmd));
 const m = require('../hooks/memory');
 assert.strictEqual(m.signature('cd app && FOO=1 npx jest --watch'), 'npx jest');
 assert.strictEqual(m.errorKey('Exit code 1\nloading\nError: Cannot find module C:\\a\\b.js line 12'), 'Error: Cannot find module <path> line N');
@@ -142,6 +160,90 @@ for (const c of ['echo hi > /dev/null', 'node x.js > "$TEMP/out.txt"', 'npm test
 for (const c of ['sed -i s/a/b/ a.js', 'echo x > src/a.js', "cat > \"src/b.js\" <<'EOF'\nx\nEOF", 'git pull', 'Set-Content a.ps1 x', 'echo x | tee -a src/c.js'])
   assert(m.shellEdits(c), `edit: ${c}`);
 
+// Guards: destructive commands, secrets written to source, whole reads of generated files.
+for (const c of ['rm -rf /', 'sudo rm -rf ~', 'cd a && rm -r -f .', 'git clean -fdx', 'git commit -m "x" --no-verify', 'git push --force origin main', 'git push origin +master', 'kubectl delete ns prod', 'terraform destroy', 'docker compose down -v', 'psql -c "DROP TABLE users"', 'dd if=a of=/dev/sda'])
+  assert(denied(c).includes('UTO guard'), `guarded: ${c}`);
+for (const c of ['rm -rf ./build', 'rm -rf node_modules', 'git clean -n', 'git commit -m "note --no-verify use"', 'git push --force-with-lease origin feat', 'git push -f origin feat', 'kubectl delete pod x --dry-run=client', 'echo "DROP TABLE x"', 'rm -rf / # uto:allow'])
+  assert(!denied(c).includes('UTO guard'), `not guarded: ${c}`);
+const g = require('../hooks/guard');
+assert(reason(guard('Write', { file_path: path.join(proj, 'src', 'aws.js'), content: `const key = "${fakeKey}";` })).includes('AWS access key'), 'secret write denied');
+assert.strictEqual(guard('Write', { file_path: path.join(proj, '.env'), content: `KEY=${fakeKey}` }), '', '.env may hold secrets');
+assert.strictEqual(guard('Edit', { file_path: path.join(proj, 'test', 'a.test.js'), new_string: fakeKey }), '', 'test files may hold fake keys');
+assert.strictEqual(g.findSecret('sk-' + 'abcdefgh'.repeat(5)), '', 'no digits: not a key');
+const read = (f, extra) => reason(guard('Read', { file_path: path.join(proj, f), ...extra }));
+assert(read('node_modules/x/index.js').includes('dependency'), 'node_modules read denied');
+assert(read('package-lock.json').includes('lockfile'), 'lockfile read denied');
+assert(read('web/app.min.js').includes('minified'), 'minified read denied');
+assert.strictEqual(read('package-lock.json', { limit: 40 }), '', 'targeted read allowed');
+assert.strictEqual(read('src/app.js'), '', 'source read allowed');
+assert.strictEqual(read('dist/app.js'), '', 'dist outside a git repo: may be source, allowed');
+fs.writeFileSync(path.join(proj, '.claudeignore'), '# data dumps\n*.csv\nfixtures/big/\n!keep.csv\n');
+assert(read('data/rows.csv').includes('.claudeignore'), '.claudeignore pattern');
+assert(read('fixtures/big/a.json').includes('.claudeignore'), '.claudeignore folder');
+assert.strictEqual(read('keep.csv'), '', '.claudeignore negation');
+fs.rmSync(path.join(proj, '.claudeignore'));
+
+// Loop guard: the same failure 3 times this session gets a nudge, 5 times a stop; a success resets it.
+const loopFail = () => ctx(fail('npx vitest run', 'Exit code 1\nError: expected 2 to be 3'));
+const loop = [1, 2, 3, 4, 5].map(loopFail);
+assert(!loop[1].includes('loop guard') && loop[2].includes('change the approach') && loop[4].includes('ask how to proceed'), 'loop guard at 3 and 5');
+pass('npx vitest run');
+assert(!loopFail().includes('loop guard'), 'success resets the loop count');
+
+// Re-reads: an unchanged file read whole again is denied once; edits, ranges, subagents and
+// compaction let it through. A file over ~15k tokens read whole is denied once.
+{
+  const rd = (file, extra = {}, ids = {}) => reason(hook('guard.js', JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Read', cwd: proj, session_id: 'rr', ...ids, tool_input: { file_path: file, ...extra } })));
+  const f = path.join(proj, 'mid.js'), big = path.join(proj, 'big.js');
+  fs.writeFileSync(f, 'x'.repeat(4000));
+  assert.strictEqual(rd(f), '', 'first read allowed');
+  assert(rd(f).includes('still in your context'), 'unchanged re-read denied');
+  assert.strictEqual(rd(f), '', 'second try goes through');
+  fs.writeFileSync(f, 'y'.repeat(4100));
+  assert.strictEqual(rd(f), '', 'changed file: read allowed');
+  assert.strictEqual(rd(f, { offset: 10, limit: 20 }), '', 'ranged read allowed');
+  assert.strictEqual(rd(f, {}, { agent_id: 'sub1' }), '', 'a subagent has its own reads');
+  hook('session-start.js', JSON.stringify({ session_id: 'rr', source: 'compact', cwd: proj }));
+  assert.strictEqual(rd(f), '', 'after compaction: read allowed');
+  fs.writeFileSync(path.join(proj, 'tiny.js'), 'a');
+  rd(path.join(proj, 'tiny.js'));
+  assert.strictEqual(rd(path.join(proj, 'tiny.js')), '', 'small files: re-read not worth a round trip');
+  fs.writeFileSync(big, 'z'.repeat(70000));
+  assert(rd(big).includes('~18k tokens'), 'big whole read denied once');
+  assert.strictEqual(rd(big), '', 'big read goes through on retry');
+}
+
+// After compaction: open tasks and files edited this session come back from the transcript.
+{
+  const tr = path.join(tmp, 'work.jsonl');
+  const tu = (id, name, input) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
+  const tres = (id, r) => JSON.stringify({ type: 'user', toolUseResult: r, message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
+  fs.writeFileSync(tr, [
+    tu('e1', 'Edit', { file_path: path.join(proj, 'src', 'a.js') }),
+    tu('t1', 'TaskCreate', { subject: 'wire the guard' }), tres('t1', { task: { id: '1' } }),
+    tu('t2', 'TaskCreate', { subject: 'write docs' }), tres('t2', { task: { id: '2' } }),
+    tu('u1', 'TaskUpdate', { taskId: '1', status: 'completed' }),
+    JSON.stringify({ type: 'assistant', isSidechain: true, message: { content: [{ type: 'tool_use', id: 'x', name: 'Edit', input: { file_path: path.join(proj, 'sub.js') } }] } }),
+  ].join('\n'));
+  const after = ctx(hook('session-start.js', JSON.stringify({ session_id: 'w1', source: 'compact', cwd: proj, transcript_path: tr })));
+  assert(after.includes('Open tasks: #2 [pending] write docs') && !after.includes('wire the guard'), 'open tasks re-injected, done ones not');
+  assert(after.includes('Edited this session: src/a.js') && !after.includes('sub.js'), 'edited files re-injected, subagent edits not');
+  assert(require('../hooks/rules').compactRules('full').includes('open tasks'), 'summary told to leave tasks out');
+}
+
+// Brevity: a long last answer (code excluded) gets one note, then none for REMIND_EVERY prompts.
+{
+  const tr = path.join(tmp, 'talk.jsonl');
+  const answer = (words, code = '') => fs.appendFileSync(tr, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: `${'word '.repeat(words)}${code}` }] } }) + '\n');
+  const tick = () => ctx(hook('prompt-tick.js', JSON.stringify({ prompt: 'go', session_id: 'talk', transcript_path: tr })));
+  answer(100, `\n\`\`\`\n${'code '.repeat(900)}\n\`\`\``);
+  assert(!tick().includes('words of prose'), 'code blocks do not count as talk');
+  answer(600);
+  assert(tick().includes('~600 words of prose'), 'long answer noted');
+  answer(600);
+  assert(!tick().includes('words of prose'), 'not again right away');
+}
+
 // Memory commands, handled without the model.
 const say = (p) => ctx(hook('prompt-tick.js', JSON.stringify({ prompt: p, cwd: proj })));
 assert(say('/uto learn run migrations before tests').includes('Saved lesson'));
@@ -199,6 +301,7 @@ assert(say('/uto lessons').includes('No lessons'));
 const { compress, trimResult } = require('../hooks/trim-bash');
 const long = Array.from({ length: 1000 }, (_, i) => (i === 500 ? 'ERROR: boom at line 500' : `ok line ${i}`)).join('\n');
 const short = compress(long);
+assert.strictEqual(trimResult('rtk git log', { stdout: long, stderr: '' }), null, 'RTK output is not trimmed twice');
 assert(short.split('\n').length < 120, 'long output trimmed');
 assert(short.includes('ERROR: boom at line 500'), 'error line from middle kept');
 assert(short.includes('ok line 501') && short.includes('ok line 502') && !short.includes('ok line 503'), 'two lines after an error kept for context');
@@ -290,6 +393,7 @@ assert(doctor().includes('Error memory') && doctor().includes('token-optimizer n
     'prompt-tick.js': '{"prompt":"go","session_id":"speed"}',
     'trim-bash.js': JSON.stringify({ tool_input: { command: 'npm test' }, tool_response: { stdout: long, stderr: '' } }),
     'memory.js': JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', cwd: proj, tool_input: { command: 'ls' }, tool_response: { stdout: '' } }),
+    'guard.js': JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: proj, tool_input: { command: 'git push --force origin feat' } }),
   };
   for (const [f, input] of Object.entries(runs)) {
     const over = median(() => hook(f, input)) - bare;

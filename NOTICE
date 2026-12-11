@@ -5,5 +5,9 @@ Output-style rules are adapted from caveman
 Code-minimalism rules are adapted from ponytail
   Copyright (c) 2026 Dietrich Gebert, licensed under MIT.
 
+The guard hooks (destructive commands, secrets, loop guard, generated-file reads, .claudeignore)
+and the window-aware compaction nudge adapt ideas from claude-god-mode
+  (https://github.com/Itachi-1824/claude-god-mode), licensed under MIT. No code was copied.
+
 token-optimizer (Copyright (C) 2026 Alex Greenshpun) is not included or copied.
 This plugin only invokes it when installed.
