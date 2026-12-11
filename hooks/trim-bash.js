@@ -3,7 +3,7 @@
 // only Claude's view changes. Keeps head, tail and any error-looking lines from the middle.
 // Opt out per command by adding the comment "# uto:raw".
 
-const HEAD = 40, TAIL = 60, MAX_LINES = HEAD + TAIL + 50, MAX_LINE_CHARS = 400, MAX_KEPT = 25;
+const HEAD = 40, TAIL = 60, MAX_LINES = HEAD + TAIL + 50, MAX_LINE_CHARS = 400, MAX_KEPT = 40, AFTER = 2; // error lines kept from the middle, plus AFTER lines of context each (stack frames)
 const MIN_SAVING = 200; // chars; smaller wins are not worth replacing what Claude sees
 const IMPORTANT = /error|fail|exception|traceback|panic|fatal|warn|denied|not found|assert/i;
 // Lines with no information once a command has finished: download/progress chatter, per-test
@@ -20,6 +20,8 @@ const NOISE = [
   /^\s*(remote: )?(Counting|Compressing|Receiving|Resolving|Enumerating) objects/,
 ];
 const NOISE_MIN = 30;
+const DELIBERATE_MAX = 2000; // lines
+const DELIBERATE = /^\s*(cat|type|sed|awk|head|tail|grep|rg|find|ls|dir|wc|jq|Get-Content|Select-String|gc|git\s+(diff|show|log|blame|grep))\b/i;
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
 
@@ -51,10 +53,12 @@ function compress(text) {
 
   if (lines.length > MAX_LINES) {
     const middle = lines.slice(HEAD, lines.length - TAIL);
-    const kept = middle.filter((l) => IMPORTANT.test(l)).slice(0, MAX_KEPT);
+    const keep = new Set();
+    middle.forEach((l, i) => { if (IMPORTANT.test(l)) for (let j = i; j <= Math.min(i + AFTER, middle.length - 1); j++) keep.add(j); });
+    const kept = [...keep].slice(0, MAX_KEPT).map((i) => middle[i]);
     lines = [
       ...lines.slice(0, HEAD),
-      `[uto: ${middle.length - kept.length} lines omitted${kept.length ? `, ${kept.length} error/warn lines kept below` : ''}. Rerun with grep or sed -n, or add "# uto:raw" for full output]`,
+      `[uto: ${middle.length - kept.length} lines omitted${kept.length ? `, ${kept.length} lines around errors/warnings kept below` : ''}. Rerun with grep or sed -n, or add "# uto:raw" for full output]`,
       ...kept,
       ...(kept.length ? ['[uto: tail]'] : []),
       ...lines.slice(lines.length - TAIL),
@@ -67,8 +71,11 @@ function compress(text) {
 // Returns the replacement tool output, or null when trimming isn't worth it.
 function trimResult(command, res) {
   if ((command || '').includes('uto:raw') || res.isImage) return null;
-  if (typeof res.stdout !== 'string' && typeof res.stderr !== 'string') return null;
+  // Output Claude scoped on purpose (file reads, diffs, searches) is the content it needs: keep it
+  // whole unless it is so large that it was almost certainly a mistake (an unbounded cat or git log).
   const before = (res.stdout || '') + (res.stderr || '');
+  if (DELIBERATE.test((command || '').split(/&&|\|\||;|\|/).pop()) && before.split('\n').length <= DELIBERATE_MAX) return null;
+  if (typeof res.stdout !== 'string' && typeof res.stderr !== 'string') return null;
   const stdout = compress(res.stdout || ''), stderr = compress(res.stderr || '');
   if (before.length - (stdout.length + stderr.length) < MIN_SAVING) return null;
   return { stdout, stderr, interrupted: !!res.interrupted, isImage: false };

@@ -1,6 +1,6 @@
 ---
 name: uto
-description: Ultimate Token Optimizer. Switch or check the merged token-saving mode (terse output, least code, lean context), manage the per-project error memory (lessons), audit startup token load, estimate savings from your own session logs, or show savings. Use for /uto, "save tokens", "token audit", "how much would I save", "what keeps failing", "remember this".
+description: Ultimate Token Optimizer. Switch or check the merged token-saving mode (concise output, complete and verified work, lean context), manage the per-project error memory (lessons), audit startup token load, estimate savings from your own session logs, or show savings. Use for /uto, "save tokens", "token audit", "how much would I save", "what keeps failing", "remember this".
 ---
 
 # Ultimate Token Optimizer
@@ -20,8 +20,10 @@ The rules are injected by the plugin's SessionStart hook and refreshed each turn
 ## Levels
 
 - `lite`: concise full sentences.
-- `full`: terse, fragments allowed. This is the default.
-- `ultra`: maximum compression.
+- `full`: concise, direct, complete sentences. This is the default.
+- `ultra`: maximum compression, fragments allowed.
+
+At every level, results come first: the rules cut words, never content or verification.
 
 All levels keep the same floor: negations, code, paths, numbers and errors stay verbatim. Use plain prose for security, irreversible actions, questions and persisted text.
 

@@ -1,17 +1,15 @@
 #!/usr/bin/env node
 // Per-turn reminder (one line), context-size nudge, and "/uto <mode>" switch handling.
-const { MODES, readMode, setMode, rules } = require('./rules');
+const { MODES, readMode, setMode, rules, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP } = require('./rules');
 const emit = require('./emit');
 const fs = require('fs');
 const path = require('path');
 
-const REMIND_EVERY = 4;
 const dataDir = process.env.CLAUDE_PLUGIN_DATA || path.join(require('os').homedir(), '.claude');
 const counterFile = path.join(dataDir, '.uto-turns');
 const nudgeFile = path.join(dataDir, '.uto-nudge');
 // Every API call re-reads the whole context, so a big context costs on every call.
 // Past COMPACT_AT tokens, nudge once, then again each NUDGE_STEP more.
-const COMPACT_AT = 150000, NUDGE_STEP = 50000;
 
 function tick() {
   let n = 0;
@@ -84,7 +82,7 @@ process.stdin.on('end', () => {
       if (mode === 'off') return process.exit(0);
       const parts = [];
       // Every reminder stays in history, so send one every REMIND_EVERY prompts, not each turn.
-      if (tick() % REMIND_EVERY === 0) parts.push(`UTO:${mode}. Terse, least code, no re-reads, capped tool output.`);
+      if (tick() % REMIND_EVERY === 0) parts.push(reminder(mode));
       try { const n = nudge(input); if (n) parts.push(n); } catch { /* fail open */ }
       if (parts.length) emit('UserPromptSubmit', parts.join('\n'));
     }

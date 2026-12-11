@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { trimResult } = require('../hooks/trim-bash');
-const { rules, SUBAGENT } = require('../hooks/rules');
+const { rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP } = require('../hooks/rules');
 // Replay error memory into a throwaway store, never the real one.
 const memDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uto-est-'));
 process.env.CLAUDE_PLUGIN_DATA = memDir;
@@ -22,7 +22,12 @@ const SHELL = /^(Bash|PowerShell)$/, EDITS = /^(Edit|Write|MultiEdit|NotebookEdi
 const tok = (chars) => chars / 4;
 // Measured hook output of caveman 5.1.0 + ponytail 5 (see README "The numbers").
 const OLD = { start: 2100, perPrompt: 123, subagent: 1930 };
-const NEW = { start: tok(rules('full').length), perPrompt: 36 / 4, subagent: tok(SUBAGENT.length) };
+const NEW = { start: tok(rules('full').length), perPrompt: tok(reminder('full').length) / REMIND_EVERY, subagent: tok(SUBAGENT.length) };
+// Relative prices per token, as a multiple of fresh input (Anthropic list prices: cache read 0.1x,
+// 5-minute cache write 1.25x, output 5x). Used for the cost-weighted figures.
+const W = { fresh: 1, read: 0.1, write: 1.25, out: 5 };
+// A token removed from the context is written to the cache once, then read by each later call.
+const weigh = (once, reads) => once * (W.write - W.read) + reads * W.read;
 
 const args = process.argv.slice(2);
 const asJson = args.includes('--json');
@@ -52,7 +57,7 @@ function session(file) {
   const commands = new Map();
   const seenCalls = new Set();
   const events = []; // in order: {kind:'call'|'prompt'|'subagent'|'shell', ...}
-  let input = 0, output = 0, bigCalls = 0, bigInput = 0;
+  let input = 0, output = 0, bigCalls = 0, bigInput = 0, cost = 0;
   for (const o of recs) {
     if (o.type === 'assistant' && o.message) {
       for (const b of o.message.content || []) {
@@ -66,9 +71,10 @@ function session(file) {
         const ctx = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
         input += ctx;
         output += u.output_tokens || 0;
+        cost += (u.input_tokens || 0) * W.fresh + (u.cache_read_input_tokens || 0) * W.read + (u.cache_creation_input_tokens || 0) * W.write + (u.output_tokens || 0) * W.out;
         // Calls the context nudge would flag (same 150k threshold as hooks/prompt-tick.js).
         if (ctx >= 150000 && !o.isSidechain) { bigCalls++; bigInput += ctx; }
-        events.push({ kind: 'call' });
+        events.push({ kind: 'call', ctx, main: !o.isSidechain });
       }
     } else if (o.type === 'system' && o.subtype === 'compact_boundary') {
       events.push({ kind: 'compact' });
@@ -132,6 +138,7 @@ function session(file) {
     }
   }
   return {
+    events, cost,
     calls, prompts: events.filter((e) => e.kind === 'prompt').length, compactions: events.filter((e) => e.kind === 'compact').length, subagents, shells, trimmed, input, output,
     trimSaved, trimReads,
     startReads: (OLD.start - NEW.start) * calls,
@@ -150,8 +157,42 @@ for (const f of [...walk(root)].sort((a, b) => fs.statSync(a).mtimeMs - fs.statS
 }
 if (!sessions.length) { console.log(`No sessions with API calls found under ${root}`); process.exit(0); }
 
+// "Act on the nudge" simulation. POST = typical context right after a real compaction in these logs.
+const posts = [];
+for (const s of sessions) s.events.forEach((e, i) => {
+  if (e.kind !== 'compact') return;
+  const next = s.events.slice(i + 1).find((x) => x.kind === 'call' && x.main);
+  if (next) posts.push(next.ctx);
+});
+const median = (a) => (a.sort((x, y) => x - y), a[Math.floor(a.length / 2)]);
+const POST = posts.length ? median(posts) : 30000;
+// The summary Claude writes is the post-compaction context minus what every call carries anyway
+// (system prompt, tools, rules): the median first call of a session.
+const firsts = sessions.map((s) => s.events.find((e) => e.kind === 'call' && e.main)?.ctx).filter(Boolean);
+const SUMMARY = Math.max(POST - (firsts.length ? median(firsts) : 0), 2000);
+// Replays each session as if the user ran /compact whenever the hook would nudge: every later call
+// is smaller by what that compaction removed, until a real compaction. Each simulated compaction is
+// charged as one extra call that reads the context, writes a SUMMARY and caches the new POST-sized context.
+for (const s of sessions) {
+  let offset = 0, lastAt = -Infinity;
+  s.compactRaw = 0; s.compactCost = 0; s.compactions2 = 0;
+  for (const e of s.events) {
+    if (e.kind === 'compact') { offset = 0; lastAt = -Infinity; continue; }
+    if (e.kind !== 'call' || !e.main) continue;
+    const sim = e.ctx - offset;
+    s.compactRaw += offset; s.compactCost += offset * W.read;
+    if (sim >= COMPACT_AT && sim >= lastAt + NUDGE_STEP && sim > POST) {
+      s.compactions2++;
+      s.compactRaw -= sim + SUMMARY;
+      s.compactCost -= sim * W.read + SUMMARY * W.out + POST * W.write;
+      offset += sim - POST;
+      lastAt = -Infinity;
+    }
+  }
+}
+
 const sum = (k) => sessions.reduce((a, s) => a + s[k], 0);
-const T = Object.fromEntries(['calls', 'prompts', 'subagents', 'shells', 'trimmed', 'input', 'output', 'trimSaved', 'trimReads', 'startReads', 'reminderReads', 'subagentSaved', 'bigCalls', 'bigInput', 'failures', 'repeats', 'recalled', 'deployBlocked'].map((k) => [k, sum(k)]));
+const T = Object.fromEntries(['calls', 'prompts', 'subagents', 'shells', 'trimmed', 'input', 'output', 'trimSaved', 'trimReads', 'startReads', 'reminderReads', 'subagentSaved', 'bigCalls', 'bigInput', 'failures', 'repeats', 'recalled', 'deployBlocked', 'cost', 'compactRaw', 'compactCost', 'compactions2'].map((k) => [k, sum(k)]));
 const vsStack = T.trimReads + T.startReads + T.reminderReads + T.subagentSaved;
 // Against no token plugin at all, UTO's own rules are a cost: its block is re-read every call.
 const utoCost = NEW.start * T.calls + sessions.reduce((a, s) => a + NEW.perPrompt * s.prompts * s.calls / 2, 0) + NEW.subagent * T.subagents;
@@ -160,12 +201,19 @@ const n = sessions.length;
 const fmt = (x) => Math.round(x).toLocaleString('en-US');
 const compactions = sessions.reduce((a, s) => a + s.compactions, 0);
 const pct = (x) => `${((x / T.input) * 100).toFixed(1)}%`;
+const pctCost = (x) => `${((x / T.cost) * 100).toFixed(1)}%`;
+// Cost-weighted savings, in fresh-input-token equivalents.
+const stackOnce = T.trimSaved + (OLD.start - NEW.start) * n + T.prompts * (OLD.perPrompt - NEW.perPrompt) + T.subagentSaved;
+const vsStackCost = weigh(stackOnce, vsStack);
+const vsNothingCost = weigh(T.trimSaved, T.trimReads) - weigh(NEW.start * n + NEW.perPrompt * T.prompts + NEW.subagent * T.subagents, utoCost);
 
 const report = {
   sessions: n, apiCalls: T.calls, prompts: T.prompts, subagents: T.subagents, shellCommands: T.shells, shellTrimmed: T.trimmed,
   inputTokensProcessed: T.input, outputTokens: T.output,
   trimmingTokensRemoved: Math.round(T.trimSaved), trimmingReadsAvoided: Math.round(T.trimReads),
   vsCavemanPonytail: Math.round(vsStack), vsNoPlugin: Math.round(vsNothing),
+  costUnits: Math.round(T.cost), vsCavemanPonytailCost: Math.round(vsStackCost), vsNoPluginCost: Math.round(vsNothingCost),
+  postCompactContext: POST, compactSummary: SUMMARY, nudgeCompactions: T.compactions2, compactAtNudgeTokens: Math.round(T.compactRaw), compactAtNudgeCost: Math.round(T.compactCost),
   callsOver150k: T.bigCalls, inputInCallsOver150k: T.bigInput,
   shellFailures: T.failures, repeatFailures: T.repeats, knownFixRecalled: T.recalled, deploysBlocked: T.deployBlocked,
 };
@@ -176,6 +224,7 @@ console.log(`UTO estimate from ${n} sessions in ${root}
 Your usage
   ${fmt(T.calls)} API calls, ${fmt(T.prompts)} prompts, ${fmt(compactions)} compactions, ${fmt(T.subagents)} subagents, ${fmt(T.shells)} shell commands
   ${fmt(T.input)} input tokens processed (incl. cache reads), ${fmt(T.output)} output tokens
+  cost-weighted: ${fmt(T.cost)} fresh-input-token equivalents (cache read 0.1x, cache write 1.25x, output 5x)
   per session: ~${fmt(T.calls / n)} calls, ~${fmt(T.prompts / n)} prompts, ~${fmt(T.input / n)} input tokens
 
 Shell trimming
@@ -187,6 +236,7 @@ Estimated input tokens saved
     rule block ${fmt(T.startReads)} · reminders ${fmt(T.reminderReads)} · subagents ${fmt(T.subagentSaved)} · trimming ${fmt(T.trimReads)}
   vs no token plugin:     ${fmt(vsNothing)}  (${pct(vsNothing)} of input)
     trimming ${fmt(T.trimReads)} minus UTO's own rules ${fmt(utoCost)}
+  cost-weighted: ${pctCost(vsStackCost)} of the bill vs caveman + ponytail, ${pctCost(vsNothingCost)} vs no plugin
 
 Error memory (replayed oldest session first)
   ${fmt(T.failures)} shell commands failed; ${fmt(T.repeats)} were repeats of an earlier failure in the same project.
@@ -195,7 +245,9 @@ Error memory (replayed oldest session first)
 
 Big contexts (where the /compact nudge fires)
   ${fmt(T.bigCalls)} of ${fmt(T.calls)} calls ran with 150k+ tokens of context: ${pct(T.bigInput)} of all input.
-  Compacting at the nudge shrinks every later call; that saving depends on when you act, so it isn't counted above.
+  If you had run /compact at every nudge (${fmt(T.compactions2)} times, each leaving ~${fmt(POST)} tokens, the median after your real compactions):
+    ${fmt(T.compactRaw)} input tokens saved (${pct(T.compactRaw)}), ${pctCost(T.compactCost)} of the bill, net of the compactions' own cost.
+  Not counted above: it depends on you acting, and a summary keeps less detail than the full conversation.
 
 Not measured: shorter answers and smaller diffs from the rules. Output was ${((T.output / (T.input + T.output)) * 100).toFixed(1)}% of all tokens here.
 Most input is cache reads, billed at a fraction of fresh input; read these as context space first, cost second.`);
