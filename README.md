@@ -5,7 +5,7 @@
 <br><br>
 
 [![check](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml/badge.svg)](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml)
-![version](https://img.shields.io/badge/version-0.6.1-d48a2c?style=flat-square)
+![version](https://img.shields.io/badge/version-0.9.0-d48a2c?style=flat-square)
 ![dependencies](https://img.shields.io/badge/dependencies-0-6a83c4?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-6a83c4?style=flat-square)
 ![vibe coded](https://img.shields.io/badge/100%25-vibe%20coded-d48a2c?style=flat-square)
@@ -61,9 +61,9 @@ It also strips colour codes, collapses progress bars and folds repeated lines. I
 
 **It tells you when the conversation has got too big.** Every message you send makes Claude re-read the entire conversation so far. Once that passes about 150k tokens, Claude mentions, once, that it's a good moment to `/compact` (same task) or `/clear` (new task). On my machine, three quarters of all tokens were spent in conversations that were already that big, so this is the nudge that matters most.
 
-**It remembers what broke, and what fixed it.** When a command fails, UTO notes the command and the error line, with paths and numbers blurred out so the same problem matches next time. If the same command later passes, it records what changed: a different command, or the files edited in between. Next time the same error shows up, Claude gets the old fix straight away instead of debugging from scratch. The lessons that came up most also show at the start of each new session in that project, as a short "known pitfalls" list. Anything that looks like a password or API key is removed before it's saved.
+**It remembers what broke, and what fixed it.** When a command fails, UTO notes the command and the error line, with paths and numbers blurred out so the same problem matches next time. If the same command later passes, it records what changed: a different command, or the files edited in between. Next time the same error shows up, Claude gets the old fix straight away instead of debugging from scratch. The lessons that came up most also show at the start of each new session in that project, as a short "known pitfalls" list. If a remembered fix is handed over and the same error comes straight back, that fix is dropped and the next one that works replaces it. One-off scripts (heredocs, `node -e`) aren't recorded, and a failure seen once and never again fades after 30 days. Anything that looks like a password or API key is removed before it's saved.
 
-**It won't let a broken build ship.** Before `git push`, `npm publish`, `vercel`, `fly deploy`, `terraform apply` and similar commands, UTO checks whether your tests or build have passed since the last code change. If they haven't, or the last run failed, it stops the command and asks Claude to run the check first. A failed deploy usually costs far more tokens to clean up than a test run does. Editing docs doesn't count as a code change. If you really want to ship anyway, tell Claude and it will add `# uto:ship` to the command.
+**It won't let a broken build ship.** Before `git push`, `npm publish`, `vercel`, `fly deploy`, `terraform apply` and similar commands, UTO checks whether your tests or build have passed since the last code change. If they haven't, or the last run failed, it stops the command and asks Claude to run the check first. A failed deploy usually costs far more tokens to clean up than a test run does. Editing docs doesn't count as a code change, but edits made through the shell (`sed -i`, `> file`, `git pull`) do. Deploy words inside a commit message or a heredoc are ignored. If you really want to ship anyway, tell Claude and it will add `# uto:ship` to the command.
 
 **You can teach it things.** `/uto learn always run migrations before the tests` saves a note for this project, and it shows up at the start of every future session there. `/uto lessons` lists what it knows, and `/uto forget 3` or `/uto forget all` cleans up. These commands are handled before Claude reads your message, so they cost almost no tokens.
 
@@ -137,7 +137,8 @@ It doesn't measure shorter answers or smaller diffs. For those, caveman and pony
 | `/uto learn <note>` | Saves a note that shows at the start of future sessions here. |
 | `/uto forget <n>` | Removes lesson number n. `/uto forget all` removes them all. |
 | `/uto estimate` | Replays your past sessions and estimates the savings. |
-| `/uto gain` | Opens token-optimizer's savings dashboard. |
+| `/uto gain` | Shows the savings measured on your machine, then token-optimizer's dashboard. |
+| `/uto doctor` | Checks the setup: running vs. installed version, data folder, overlapping plugins, lesson health. Read-only. |
 
 Your mode is remembered between sessions. If another plugin already uses `/uto`, type `/ultimate-token-optimizer:uto` instead.
 
@@ -242,6 +243,7 @@ claude plugin validate .         # manifest check
 - [x] A pre-deploy check
 - [x] Quality-first rules, and no trimming of deliberate reads or failed commands
 - [x] Cost-weighted savings and a measured `/compact` estimate in `/uto estimate`
+- [x] Crash-safe lesson storage, `/uto doctor`, savings measured live, and CI on Windows
 - [ ] A proper benchmark: the same tasks run with and without UTO, comparing tokens, cost and whether the task still passes
 - [ ] Trimming for MCP tool output
 - [ ] Exact token counts in place of the characters ÷ 4 estimate

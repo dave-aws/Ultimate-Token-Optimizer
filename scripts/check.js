@@ -38,6 +38,42 @@ assert(said(160000).includes('context is ~160k'), 'nudge past 150k');
 assert(!said(180000).includes('context is'), 'no repeat within +50k');
 assert(said(215000).includes('context is ~215k'), 'nudge again after +50k');
 
+// Sessions open side by side keep their own reminder rhythm.
+const turn = (sid) => Boolean(ctx(hook('prompt-tick.js', JSON.stringify({ prompt: 'go', session_id: sid }))));
+const both = [];
+for (let i = 0; i < 5; i++) both.push(turn('pa'), turn('pb'));
+assert.deepStrictEqual(both, [true, true, false, false, false, false, false, false, true, true], 'per-session reminders');
+
+// One upgrade notice on the first prompt after a version change; a fresh install stays silent.
+fs.writeFileSync(path.join(tmp, '.uto-version'), '0.0.1');
+fs.writeFileSync(path.join(tmp, '.uto-turns'), '7');
+const version = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version;
+assert(ctx(hook('prompt-tick.js', '{"prompt":"go","session_id":"pu"}')).includes(`UTO was updated from 0.0.1 to ${version}`), 'upgrade notice');
+assert(!ctx(hook('prompt-tick.js', '{"prompt":"go","session_id":"pu"}')).includes('updated'), 'upgrade notice once');
+assert(!fs.existsSync(path.join(tmp, '.uto-turns')), 'old state files removed on upgrade');
+
+// Every hook command exactly as plugin.json runs it, through bash (Git Bash on Windows) with a
+// /c/... style CLAUDE_PLUGIN_ROOT, so the path rewrite in each command is tested too.
+{
+  const repo = path.join(__dirname, '..');
+  let bash = 'bash';
+  if (process.platform === 'win32') {
+    try { bash = path.resolve(execFileSync('git', ['--exec-path']).toString().trim(), '..', '..', '..', 'bin', 'bash.exe'); } catch { bash = ''; }
+    if (bash && !fs.existsSync(bash)) bash = '';
+  }
+  if (bash) {
+    const root = process.platform === 'win32' ? repo.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replace(/\\/g, '/') : repo;
+    const manifest = JSON.parse(fs.readFileSync(path.join(repo, '.claude-plugin', 'plugin.json'), 'utf8'));
+    for (const [event, groups] of Object.entries(manifest.hooks)) {
+      for (const { command } of groups.flatMap((g) => g.hooks)) {
+        const out = execFileSync(bash, ['-c', command], { env: { ...env, CLAUDE_PLUGIN_ROOT: root }, input: '{}' }).toString();
+        if (out) JSON.parse(out);
+        if (event === 'SessionStart') assert(ctx(out).includes('ULTIMATE TOKEN OPTIMIZER'), 'SessionStart command from plugin.json runs through bash');
+      }
+    }
+  } else console.log('skip: no bash found for the plugin.json command test');
+}
+
 // Error memory: fail -> edit -> pass records a fix; the same failure later gets the fix back.
 const proj = path.join(tmp, 'proj');
 fs.mkdirSync(proj);
@@ -46,6 +82,7 @@ const fail = (cmd, error) => mem('PostToolUseFailure', 'Bash', { tool_input: { c
 const pass = (cmd) => mem('PostToolUse', 'Bash', { tool_input: { command: cmd }, tool_response: { stdout: 'ok', stderr: '' } });
 const edit = (file) => mem('PostToolUse', 'Edit', { tool_input: { file_path: path.join(proj, file) } });
 const pre = (cmd) => mem('PreToolUse', 'Bash', { tool_input: { command: cmd } });
+const denied = (cmd) => { const o = pre(cmd); return o ? JSON.parse(o).hookSpecificOutput.permissionDecisionReason : ''; };
 const m = require('../hooks/memory');
 assert.strictEqual(m.signature('cd app && FOO=1 npx jest --watch'), 'npx jest');
 assert.strictEqual(m.errorKey('Exit code 1\nloading\nError: Cannot find module C:\\a\\b.js line 12'), 'Error: Cannot find module <path> line N');
@@ -64,20 +101,45 @@ assert.strictEqual(pass('npm test'), '', 'success is silent');
 const recall = ctx(fail('npm test -- --ci', 'Exit code 1\nError: Cannot find module express'));
 assert(recall.includes('Last fix') && recall.includes('package.json'), 'same failure recalls the fix');
 pass('npm test');
+// A recalled fix that is followed by the same failure again is dropped, then re-learned.
+fail('npm run lint', 'Error: plugin missing');
+edit('eslint.config.js');
+pass('npm run lint');
+assert(ctx(fail('npm run lint', 'Error: plugin missing')).includes('Last fix'), 'fix recalled');
+assert(ctx(fail('npm run lint', 'Error: plugin missing')).includes('fix is dropped'), 'failed again after recall: fix dropped');
+assert(!m.load(proj).lessons.find((l) => l.sig === 'npm run lint').fix, 'lesson back to unresolved');
+pass('npm run lint');
+assert(m.load(proj).lessons.find((l) => l.sig === 'npm run lint').fix, 'next success re-learns a fix');
 assert(m.digest(proj).includes('KNOWN PITFALLS') && m.digest(proj).includes('package.json'), 'pitfalls digest');
 
 // Pre-deploy check: deny push when the last check failed or files changed since it passed.
 assert.strictEqual(pre('git push'), '', 'tests passed, nothing edited since: push allowed');
 edit('src.js');
-assert(JSON.parse(pre('git push origin main')).hookSpecificOutput.permissionDecision === 'deny', 'stale check blocks push');
+assert(denied('git push origin main'), 'stale check blocks push');
 assert.strictEqual(pre('git push # uto:ship'), '', 'uto:ship overrides');
 edit('README.md');
 pass('npm test');
 edit('docs.md');
 assert.strictEqual(pre('git push'), '', 'doc edits do not make checks stale');
 fail('npm test', 'Exit code 1\nFAIL src.test.js');
-assert(JSON.parse(pre('npm publish')).hookSpecificOutput.permissionDecisionReason.includes('failed'), 'failed check blocks publish');
+assert(denied('npm publish').includes('failed'), 'failed check blocks publish');
 assert.strictEqual(pre('git status'), '', 'non-deploy commands untouched');
+
+// Deploys are matched per simple command: deploy words in a message or heredoc are not commands.
+pass('npm test');
+assert.strictEqual(pre('git commit -m "fix git push; npm publish"'), '', 'deploy words in a commit message ignored');
+assert.strictEqual(pre("cat > notes.sh <<'EOF'\ngit push\nEOF"), '', 'deploy words in a heredoc ignored');
+assert.strictEqual(pre('git push --dry-run'), '', 'dry run allowed');
+assert.deepStrictEqual(m.segments('FOO=1 git commit -m "a; git push" && git push'), ['git commit -m ""', 'git push']);
+// Edits made through the shell make the check stale, like the Edit tool.
+pass('sed -i s/a/b/ src.js');
+assert(denied('npm run build && git -C app push'), 'shell edit, then push: denied');
+pass('npm test');
+assert.strictEqual(pre('git push'), '', 'check current again');
+for (const c of ['echo hi > /dev/null', 'node x.js > "$TEMP/out.txt"', 'npm test 2>&1 | tee test.log', 'ls > notes.md', 'echo "a > b"', 'cmd 2>err.txt', 'node -e "a=>b"'])
+  assert(!m.shellEdits(c), `not an edit: ${c}`);
+for (const c of ['sed -i s/a/b/ a.js', 'echo x > src/a.js', "cat > \"src/b.js\" <<'EOF'\nx\nEOF", 'git pull', 'Set-Content a.ps1 x', 'echo x | tee -a src/c.js'])
+  assert(m.shellEdits(c), `edit: ${c}`);
 
 // Memory commands, handled without the model.
 const say = (p) => ctx(hook('prompt-tick.js', JSON.stringify({ prompt: p, cwd: proj })));
@@ -93,8 +155,12 @@ assert(!m.list(proj).includes('<<'), 'heredoc failure not stored');
 {
   const db = m.load(proj);
   db.lessons.push({ sig: 'cat >', cmd: heredoc, error: 'Error: boom', fix: { command: heredoc, files: [] }, count: 3, first: 0, last: 0 });
+  db.lessons.push({ sig: 'npm run old', cmd: 'npm run old', error: 'Error: once', fix: null, count: 1, first: 0, last: 0 });
+  db.lessons.push({ sig: 'npm run new', cmd: 'npm run new', error: 'Error: once', fix: null, count: 1, first: Date.now(), last: Date.now() });
   fs.writeFileSync(m.storeFile(proj), JSON.stringify(db));
-  assert(!m.load(proj).lessons.some((l) => l.sig === 'cat >'), 'old heredoc lessons dropped on load');
+  const sigs = m.load(proj).lessons.map((l) => l.sig);
+  assert(!sigs.includes('cat >'), 'old heredoc lessons dropped on load');
+  assert(!sigs.includes('npm run old') && sigs.includes('npm run new'), 'one-time failures expire after 30 days, recent ones stay');
   assert(!m.digest(proj).includes('cat >'), 'old heredoc lessons not in the digest');
 }
 
@@ -149,12 +215,52 @@ const pip = [...Array.from({ length: 60 }, (_, i) => `Collecting pkg${i}`), 'ERR
 assert(compress(pip).startsWith('ERROR: no matching version'), 'install chatter dropped, error kept');
 assert(compress(pip).includes('60 progress/pass lines dropped'), 'drop is announced');
 assert(compress(['ok  example.com/pkg 0.12s', 'ok, done'].concat(Array(40).fill('x')).join('\n')).includes('ok, done'), 'only go-test ok lines are noise');
+// Trim safety: the lines Claude needs from each tool's failure output survive.
+for (const f of require('./fixtures')) {
+  const out = compress(f.out);
+  for (const k of f.keep) assert(out.includes(k), `${f.name}: kept "${k}"`);
+}
+// Long single lines: one structured value is kept whole up to 20k chars, then cut head and tail.
+const json = JSON.stringify({ data: 'v'.repeat(12000) });
+assert.strictEqual(compress(json), json, 'single-line JSON kept whole');
+const huge1 = `${'a'.repeat(40000)}END`;
+assert(compress(huge1).length < 21000 && compress(huge1).includes('chars omitted') && compress(huge1).endsWith('END'), 'giant line cut, tail kept');
+const wide = Array.from({ length: 10 }, (_, i) => `${i}${'y'.repeat(1000)}`).join('\n');
+assert(compress(wide).split('\n').every((l) => l.length < 450), 'many long lines still capped at 400');
 const post = (cmd, stdout) => hook('trim-bash.js', JSON.stringify({ tool_input: { command: cmd }, tool_response: { stdout, stderr: '', interrupted: false, isImage: false } }));
 hook('prompt-tick.js', '{"prompt":"/uto full"}');
 assert(JSON.parse(post('npm test', long)).hookSpecificOutput.updatedToolOutput.stdout.length < long.length / 5, 'hook trims');
 assert.strictEqual(post('npm test # uto:raw', long), '', 'uto:raw opts out');
 assert.strictEqual(post('ls', 'a\nb'), '', 'small output passes through');
 assert.strictEqual(hook('trim-bash.js', 'not json'), '', 'bad input fails open');
+
+// Measured savings: the hook records each trim; doctor reports them, read-only.
+const stats = fs.readFileSync(path.join(tmp, 'uto-stats.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+assert(stats.length >= 1 && stats[0].before > stats[0].after, 'trim recorded');
+const doctor = (...a) => execFileSync('node', [path.join(__dirname, 'doctor.js'), proj, ...a], { env }).toString();
+assert(doctor('--gain').includes('shell outputs trimmed'), 'doctor --gain shows measured savings');
+assert(doctor().includes('Error memory') && doctor().includes('token-optimizer not enabled'), 'doctor full report');
+
+// Hook speed: every hook runs on every prompt or tool call, so each gets a budget over bare node.
+{
+  const median = (f) => {
+    const t = [];
+    for (let i = 0; i < 7; i++) { const s = process.hrtime.bigint(); f(); t.push(Number(process.hrtime.bigint() - s) / 1e6); }
+    return t.sort((a, b) => a - b)[3];
+  };
+  const bare = median(() => execFileSync('node', ['-e', '0'], { env }));
+  const runs = {
+    'session-start.js': '',
+    'prompt-tick.js': '{"prompt":"go","session_id":"speed"}',
+    'trim-bash.js': JSON.stringify({ tool_input: { command: 'npm test' }, tool_response: { stdout: long, stderr: '' } }),
+    'memory.js': JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', cwd: proj, tool_input: { command: 'ls' }, tool_response: { stdout: '' } }),
+  };
+  for (const [f, input] of Object.entries(runs)) {
+    const over = median(() => hook(f, input)) - bare;
+    assert(over < 80, `${f} adds ${Math.round(over)} ms over bare node, budget 80`);
+  }
+}
+
 hook('prompt-tick.js', '{"prompt":"/uto off"}');
 assert.strictEqual(post('npm test', long), '', 'off: no trimming');
 const saved = Math.round((1 - short.length / long.length) * 100);
@@ -169,6 +275,16 @@ fs.mkdirSync(logs);
 fs.writeFileSync(path.join(logs, 's.jsonl'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ type: 'assistant', message: { id: `m${i}`, content: [], usage: { input_tokens: 10, cache_read_input_tokens: 20000 + i * 10000, cache_creation_input_tokens: 0, output_tokens: 100 } } })).join('\n'));
 const est = JSON.parse(execFileSync('node', [path.join(__dirname, 'estimate.js'), logs, '--json'], { env }).toString());
 assert(est.apiCalls === 30 && est.nudgeCompactions > 0 && est.compactAtNudgeTokens > 0 && est.compactAtNudgeCost > 0, 'estimator simulates nudge compactions');
+
+// The estimator counts exactly the trims the hook makes: a deliberate read is not one.
+const logs2 = path.join(tmp, 'logs2');
+fs.mkdirSync(logs2);
+const use = (id, command) => JSON.stringify({ type: 'assistant', message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], usage: { input_tokens: 1, output_tokens: 1 } } });
+const res = (id) => JSON.stringify({ type: 'user', toolUseResult: { stdout: long, stderr: '' }, message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'x' }] } });
+fs.writeFileSync(path.join(logs2, 's.jsonl'), [use('b1', 'cat big.js'), res('b1'), use('b2', 'npm test'), res('b2')].join('\n'));
+const est2 = JSON.parse(execFileSync('node', [path.join(__dirname, 'estimate.js'), logs2, '--json'], { env }).toString());
+assert(est2.shellCommands === 2 && est2.shellTrimmed === 1, 'estimator trims match the hook');
+assert('knownFixRecallRate' in est2, 'recall rate reported separately');
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`ok: rule block ~${tokens} tokens; 1000-line Bash output cut ${saved}%`);

@@ -5,7 +5,19 @@ const path = require('path');
 const os = require('os');
 
 const MODES = ['lite', 'full', 'ultra', 'off'];
-const dataDir = process.env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), '.claude');
+// Hooks get CLAUDE_PLUGIN_DATA. Scripts run from the skill's Bash calls do not, so look for the
+// plugin's data folder the hooks use before falling back to ~/.claude.
+function resolveDataDir() {
+  if (process.env.CLAUDE_PLUGIN_DATA) return process.env.CLAUDE_PLUGIN_DATA;
+  const config = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  try {
+    const base = path.join(config, 'plugins', 'data');
+    const hit = fs.readdirSync(base).find((d) => d.startsWith('ultimate-token-optimizer'));
+    if (hit) return path.join(base, hit);
+  } catch { /* no plugin data folder */ }
+  return config;
+}
+const dataDir = resolveDataDir();
 const modeFile = path.join(dataDir, '.uto-mode');
 
 function readMode() {
@@ -74,4 +86,4 @@ const SUBAGENT = 'UTO: terse output. Return only the conclusion plus file:line r
 const REMIND_EVERY = 4, COMPACT_AT = 150000, NUDGE_STEP = 50000;
 const reminder = (mode) => `UTO:${mode}. Concise output, complete and verified work, no redundant reads.`;
 
-module.exports = { MODES, readMode, setMode, writeAtomic, rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP };
+module.exports = { MODES, dataDir, resolveDataDir, readMode, setMode, writeAtomic, rules, SUBAGENT, reminder, REMIND_EVERY, COMPACT_AT, NUDGE_STEP };

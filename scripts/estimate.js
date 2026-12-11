@@ -215,7 +215,7 @@ const report = {
   costUnits: Math.round(T.cost), vsCavemanPonytailCost: Math.round(vsStackCost), vsNoPluginCost: Math.round(vsNothingCost),
   postCompactContext: POST, compactSummary: SUMMARY, nudgeCompactions: T.compactions2, compactAtNudgeTokens: Math.round(T.compactRaw), compactAtNudgeCost: Math.round(T.compactCost),
   callsOver150k: T.bigCalls, inputInCallsOver150k: T.bigInput,
-  shellFailures: T.failures, repeatFailures: T.repeats, knownFixRecalled: T.recalled, deploysBlocked: T.deployBlocked,
+  shellFailures: T.failures, repeatFailures: T.repeats, knownFixRecalled: T.recalled, knownFixRecallRate: T.repeats ? T.recalled / T.repeats : 0, deploysBlocked: T.deployBlocked,
 };
 if (asJson) { console.log(JSON.stringify(report, null, 2)); process.exit(0); }
 
@@ -241,6 +241,7 @@ Estimated input tokens saved
 Error memory (replayed oldest session first)
   ${fmt(T.failures)} shell commands failed; ${fmt(T.repeats)} were repeats of an earlier failure in the same project.
   ${fmt(T.recalled)} times, a fix was already known and would have been handed to Claude straight away.
+  Recall rate: ${T.repeats ? Math.round((T.recalled / T.repeats) * 100) : 0}% of repeat failures came with a known fix. Its value is debugging rounds saved, not tokens, so it is not in the totals above.
   ${fmt(T.deployBlocked)} deploy/push commands would have been stopped for a stale or failing check.
 
 Big contexts (where the /compact nudge fires)

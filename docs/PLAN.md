@@ -1,7 +1,21 @@
 # Development plan
 
-Status as of 2026-12-11. The repo is at 0.6.0. Installed copies run 0.5.0 or older, because the last
-hook change (`691bad8`) shipped without a version bump.
+**Status, 2026-12-11: all 15 items done on branch `fix/0.6.1-memory-safety`, released as 0.9.0.**
+0.7.0 and 0.8.0 were never published, so their items ship in 0.9.0 under one CHANGELOG entry.
+Deviations from the text below:
+- Item 2: an unparseable store is backed up only when it is over 5 s old. A newer one may be a
+  0.6.0 hook mid-write, so it is left alone (read-only).
+- Item 10: also fixed `/uto status` and the scripts reading `~/.claude` instead of the plugin's
+  data folder (`resolveDataDir()` in `rules.js`).
+- Item 13: the corpus is synthetic, modeled on each tool's format, in one file (`scripts/fixtures.js`)
+  rather than captured `.txt`/`.must-keep` pairs. Writing it surfaced real gaps: jest's
+  `Expected`/`Received`, npm's `ERR!` and eslint's file header were dropped. Those are fixed.
+- Item 15: the budget is 80 ms over bare `node -e 0`, not 80 ms absolute, because Node's own start
+  time varies widely across CI machines. The `onSuccess` early return was skipped: the store is a few
+  KB and the hook is inside budget.
+
+Original status: the repo was at 0.6.0. Installed copies ran 0.5.0 or older, because the last hook
+change (`691bad8`) shipped without a version bump.
 
 The work is grouped into four releases. Each release is one PR: tests come first, then the fix, then
 `node scripts/check.js`, then the version bump. Items are ordered by user impact.

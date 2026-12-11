@@ -3,9 +3,15 @@
 // only Claude's view changes. Keeps head, tail and any error-looking lines from the middle.
 // Opt out per command by adding the comment "# uto:raw".
 
-const HEAD = 40, TAIL = 60, MAX_LINES = HEAD + TAIL + 50, MAX_LINE_CHARS = 400, MAX_KEPT = 40, AFTER = 2; // error lines kept from the middle, plus AFTER lines of context each (stack frames)
+// Error lines kept from the middle, with BEFORE lines of context before each (a file header, a test
+// name) and AFTER lines after (stack frames, a code pointer), up to MAX_KEPT lines in all.
+const HEAD = 40, TAIL = 60, MAX_LINES = HEAD + TAIL + 50, MAX_LINE_CHARS = 400, MAX_KEPT = 60, BEFORE = 1, AFTER = 2;
+// Output of at most FEW_LINES lines is usually one structured value (gh api, kubectl -o json): a line
+// is cut only past BIG_LINE_CHARS, keeping its head and tail.
+const FEW_LINES = 5, BIG_LINE_CHARS = 20000;
 const MIN_SAVING = 200; // chars; smaller wins are not worth replacing what Claude sees
-const IMPORTANT = /error|fail|exception|traceback|panic|fatal|warn|denied|not found|assert/i;
+// Also jest failure blocks (● name, Expected/Received, the "> 14 |" code pointer) and npm's "ERR!".
+const IMPORTANT = /error|fail|exception|traceback|panic|fatal|warn|denied|not found|assert|expected|received|ERR!|^\s*●\s|^\s*>\s*\d+\s*\|/i;
 // Lines with no information once a command has finished: download/progress chatter, per-test
 // PASS lines, dot-progress rows. Dropped only from output longer than NOISE_MIN lines, and
 // never when the line also looks like an error.
@@ -43,8 +49,15 @@ function compress(text) {
   }
 
   const out = [];
+  const few = lines.length <= FEW_LINES;
+  const cut = (l) => {
+    if (!few) return l.length > MAX_LINE_CHARS ? `${l.slice(0, MAX_LINE_CHARS)}… [+${l.length - MAX_LINE_CHARS} chars]` : l;
+    if (l.length <= BIG_LINE_CHARS) return l;
+    const head = BIG_LINE_CHARS * 0.8, tail = BIG_LINE_CHARS * 0.2;
+    return `${l.slice(0, head)} … [uto: ${l.length - head - tail} chars omitted] … ${l.slice(-tail)}`;
+  };
   for (const l of lines) {
-    const line = l.length > MAX_LINE_CHARS ? `${l.slice(0, MAX_LINE_CHARS)}… [+${l.length - MAX_LINE_CHARS} chars]` : l;
+    const line = cut(l);
     const prev = out[out.length - 1];
     if (prev && prev.text === line) prev.n++;
     else out.push({ text: line, n: 1 });
@@ -54,8 +67,8 @@ function compress(text) {
   if (lines.length > MAX_LINES) {
     const middle = lines.slice(HEAD, lines.length - TAIL);
     const keep = new Set();
-    middle.forEach((l, i) => { if (IMPORTANT.test(l)) for (let j = i; j <= Math.min(i + AFTER, middle.length - 1); j++) keep.add(j); });
-    const kept = [...keep].slice(0, MAX_KEPT).map((i) => middle[i]);
+    middle.forEach((l, i) => { if (IMPORTANT.test(l)) for (let j = Math.max(i - BEFORE, 0); j <= Math.min(i + AFTER, middle.length - 1); j++) keep.add(j); });
+    const kept = [...keep].sort((a, b) => a - b).slice(0, MAX_KEPT).map((i) => middle[i]);
     lines = [
       ...lines.slice(0, HEAD),
       `[uto: ${middle.length - kept.length} lines omitted${kept.length ? `, ${kept.length} lines around errors/warnings kept below` : ''}. Rerun with grep or sed -n, or add "# uto:raw" for full output]`,
@@ -81,6 +94,14 @@ function trimResult(command, res) {
   return { stdout, stderr, interrupted: !!res.interrupted, isImage: false };
 }
 
+// Measured savings for /uto gain and /uto doctor: one line per trim, rotated at 1 MB.
+function record(before, after) {
+  const fs = require('fs'), path = require('path');
+  const f = path.join(require('./rules').dataDir, 'uto-stats.jsonl');
+  try { if (fs.statSync(f).size > 1e6) fs.renameSync(f, `${f}.1`); } catch { /* no file yet */ }
+  fs.appendFileSync(f, `${JSON.stringify({ t: Date.now(), before, after })}\n`);
+}
+
 module.exports = { compress, trimResult };
 
 if (require.main === module) {
@@ -95,6 +116,8 @@ if (require.main === module) {
         process.stdout.write(JSON.stringify({
           hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: updated },
         }));
+        const r = input.tool_response;
+        try { record((r.stdout || '').length + (r.stderr || '').length, updated.stdout.length + updated.stderr.length); } catch { /* stats are optional */ }
       }
     } catch { /* fail open: Claude sees the original output */ }
     process.exit(0);
