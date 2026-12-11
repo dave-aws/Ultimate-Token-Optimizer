@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "ultimate-token-optimizer",
+  "description": "Local marketplace for the Ultimate Token Optimizer plugin.",
+  "owner": { "name": "dave-aws" },
+  "plugins": [
+    {
+      "name": "ultimate-token-optimizer",
+      "description": "One merged token-saving mode: terse output, least code, lean context.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-labelledby="ht">
+<title id="ht">Ultimate Token Optimizer: one Claude Code plugin for short answers, small diffs and a lean context window</title>
+<rect width="1280" height="420" rx="20" fill="#1b1d26"/>
+<g fill="none" stroke="#f5efe3" stroke-width="16" stroke-linecap="butt" opacity="0.95">
+  <path d="M72,120 H150 C200,120 215,170 255,170"/>
+  <path d="M72,170 H255"/>
+  <path d="M72,220 H150 C200,220 215,170 255,170"/>
+  <path d="M255,170 H330" stroke="#d48a2c"/>
+</g>
+<text x="72" y="300" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="54" font-weight="700" fill="#f5efe3" letter-spacing="-1">Ultimate Token Optimizer</text>
+<text x="72" y="346" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="22" fill="#9a9fb0">Short answers, small diffs, lean context. One plugin for Claude Code.</text><line x1="880" y1="94" x2="880" y2="146" stroke="#d48a2c" stroke-width="3"/>
+<text x="904" y="128" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="40" font-weight="700" fill="#f5efe3">−80%</text>
+<text x="904" y="148" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#9a9fb0">rules at session start</text><line x1="880" y1="180" x2="880" y2="232" stroke="#d48a2c" stroke-width="3"/>
+<text x="904" y="214" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="40" font-weight="700" fill="#f5efe3">−93%</text>
+<text x="904" y="234" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#9a9fb0">per-prompt reminders</text><line x1="880" y1="266" x2="880" y2="318" stroke="#d48a2c" stroke-width="3"/>
+<text x="904" y="300" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="40" font-weight="700" fill="#f5efe3">−79%</text>
+<text x="904" y="320" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#9a9fb0">long shell output</text></svg>
