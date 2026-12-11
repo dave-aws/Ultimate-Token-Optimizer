@@ -54,7 +54,7 @@ I'd keep [token-optimizer](https://github.com/alexgreensh/token-optimizer) on. U
 
 **It trims long command output before Claude reads it.** When a command prints hundreds of lines, Claude rarely needs all of them, but every line stays in the conversation and gets re-sent on every later turn. UTO keeps:
 - the start and the end of the output,
-- every line in between that looks like an error or a warning, plus the two lines after it (usually the stack trace),
+- every line in between that looks like an error, a warning or a failed assertion, plus the line before it (usually the file or test name) and the two after it (usually the stack trace),
 - a note saying what it dropped.
 
 It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, test runners and `git clone`. The command itself still runs exactly as written. Output Claude asked for on purpose, such as `cat`, `sed -n`, `grep`, `head`, `tail` or `git diff`, is left whole up to 2,000 lines. Output from a command that failed is never trimmed. If you want the full output of anything else, add `# uto:raw` to the command.
@@ -79,26 +79,28 @@ It also strips colour codes, collapses progress bars and folds repeated lines. I
 
 ## What it saved on my sessions
 
-I ran `/uto estimate` on my own logs: 16 sessions, 1,435 API calls and 1,046 shell commands. Here's what it reports for version 0.6.0.
+I ran `/uto estimate` on my own logs: 17 sessions, 1,519 API calls and 1,096 shell commands. Here's what it reports for version 0.10.0.
 
 | | Input tokens | Share of the bill* |
 |---|---:|---:|
-| Saved compared with caveman + ponytail | **~4.0 million (1.6%)** | 1.2% |
-| Saved compared with no token plugin | **~0.4 million (0.2%)** | 0.2% |
-| Shell outputs trimmed | 49 of 1,046 (5%), ~24,500 tokens removed | |
-| Input spent in conversations over 150k tokens | **75.5%** | |
-| If I had run `/compact` at every nudge | **~91 million (36%)** | **~10.6%** |
+| Saved compared with caveman + ponytail | **~4.0 million (1.5%)** | 1.2% |
+| Saved compared with no token plugin | **~0.25 million (0.1%)** | 0.1% |
+| Shell outputs trimmed | 41 of 1,096 (4%), ~22,400 tokens removed | |
+| Input spent in conversations over 150k tokens | **75.3%** | |
+| If I had run `/compact` at every nudge | **~94 million (35%)** | **~9.9%** |
 
 \* Weighted by Anthropic's relative prices: a cache read costs 0.1× fresh input, a cache write 1.25×, output 5×. Most of the input is cache reads, so the share of the bill is smaller than the share of tokens.
 
 A few things surprised me:
 
 - **Input is almost everything.** Output was only 0.5% of my tokens. Shorter answers are nice to read, but the real cost is the conversation being re-sent on every call.
-- **Small things repeat.** Trimming ~24,500 tokens of shell output saved about 1.2 million, because each trimmed line would have been re-read by every later call until the next `/compact`.
+- **Small things repeat.** Trimming ~22,400 tokens of shell output saved about 1.1 million, because each trimmed line would have been re-read by every later call until the next `/compact`.
 - **The biggest win is behavioural.** Three quarters of my input went into conversations that were already huge. Compacting when UTO suggests it would have saved about ten times more than everything else combined. That's why the nudge exists. It isn't counted in the headline numbers, because it depends on you acting, and a summary keeps less detail than the full conversation.
-- **Quality costs a little, on purpose.** Version 0.5.0 also trimmed file reads, diffs and searches, and claimed ~4.8 million saved against no plugin. That number came partly from hiding code Claude had asked to see, which led to reruns and guesses. 0.6.0 leaves deliberate reads whole, so the saving is smaller and honest.
+- **Quality costs a little, on purpose.** Version 0.5.0 also trimmed file reads, diffs and searches, and claimed ~4.8 million saved against no plugin. That number came partly from hiding code Claude had asked to see, which led to reruns and guesses. 0.6.0 leaves deliberate reads whole, so the saving is smaller and honest. 0.9.0 went one step further: trimmed output now keeps the file or test name above each error and more of the error lines, so a few outputs are no longer worth trimming (41 instead of 49).
+- **MCP output was already lean.** My 107 MCP results were small and not pretty-printed, so the lossless MCP shrinking saved nothing here. It pays off with servers that return big indented JSON.
+- **After a compaction, ~76k tokens were left.** That's the median context right after my own `/compact` runs, and every later call re-reads it. 0.10.0 tells the summarizer to keep less. I can't measure that yet from old logs.
 
-I also replayed every failed command in those logs through the error memory: 34 failures, and only 1 was a repeat of an earlier one. So on my short history, the memory would barely have kicked in. That's expected. It pays off over weeks in the same project, when the same missing dependency or the same flaky test comes back. I'd rather tell you that than make up a number.
+I also replayed every failed command in those logs through the error memory: 35 failures, and none was a repeat of an earlier one once one-off scripts are left out. So on my short history, the memory would barely have kicked in. That's expected. It pays off over weeks in the same project, when the same missing dependency or the same flaky test comes back. I'd rather tell you that than make up a number.
 
 Your numbers will be different. Run `/uto estimate` and see.
 
@@ -155,8 +157,10 @@ Your mode is remembered between sessions. If another plugin already uses `/uto`,
 <br>
 
 It can happen, which is why the trimming is careful:
-- Error and warning lines are always kept.
+- Error and warning lines are always kept, with the line before and two lines after each.
 - Output under about 150 lines is left alone, apart from noise cleanup.
+- A single long line, like a JSON response, is kept whole up to 20,000 characters. JSON is only minified, never cut short to save space.
+- A set of sample failures from jest, pytest, cargo, tsc, eslint, go, npm, docker and `gh` is checked on every change, so a new noise filter can't start hiding real errors.
 - File reads, diffs and searches Claude asked for are never trimmed below 2,000 lines.
 - The note in the output tells Claude exactly how many lines it didn't see and how to get them.
 
@@ -178,7 +182,7 @@ The token rules only cut words, never content. Security warnings, irreversible a
 <summary><b>Can the deploy check get in my way?</b></summary>
 <br>
 
-It only steps in when it has seen a test or build command in this project, and that command either failed last time or ran before your latest code edit. If it has never seen a check, it stays out of the way. When it does stop a command, Claude is told why and what to run. If you want to ship anyway, say so and Claude adds `# uto:ship`.
+It only steps in when it has seen a test or build command in this project, and that command either failed last time or ran before your latest code edit. Edits through the shell, like `sed -i` or `git pull`, count as code edits; docs, logs and temp files don't. It only reacts to a real deploy command, never to the words "git push" inside a commit message, and `--dry-run` always passes. If it has never seen a check, it stays out of the way. When it does stop a command, Claude is told why and what to run. If you want to ship anyway, say so and Claude adds `# uto:ship`.
 
 </details>
 
@@ -194,7 +198,7 @@ In one small JSON file per project, in the plugin's data folder on your machine.
 <summary><b>Is anything sent anywhere?</b></summary>
 <br>
 
-No. The hooks run locally, and `/uto audit` and `/uto estimate` only read files on your machine. There are no dependencies and no network calls.
+No. The hooks run locally, and `/uto audit`, `/uto estimate` and `/uto doctor` only read files on your machine. There are no dependencies and no network calls.
 
 </details>
 
@@ -211,11 +215,14 @@ No. The hooks run locally, and `/uto audit` and `/uto estimate` only read files 
 ## How it fits together
 
 ```
- SessionStart ───────────▶ session-start.js   the ~520-token rulebook
+ SessionStart ───────────▶ session-start.js   the ~520-token rulebook · known pitfalls
+                                              after /compact: branch, changed files, last test
  UserPromptSubmit ───────▶ prompt-tick.js     /uto commands · reminders · /compact nudge
+ PreCompact ─────────────▶ pre-compact.js     what the /compact summary keeps and drops
  PostToolUseFailure ─────▶ memory.js          remember the failure; hand back a known fix
  PreToolUse(Bash|PS) ────▶ memory.js          stop deploys when tests are stale or failing
  PostToolUse(Bash|PS) ───▶ trim-bash.js       trims long output before Claude reads it
+ PostToolUse(mcp__*) ────▶ trim-mcp.js        minifies MCP output, losing nothing
  SubagentStart ──────────▶ subagent-start.js  three lines for subagents
                            rules.js           the rule text, levels and mode, in one place
 ```
@@ -227,7 +234,9 @@ No. The hooks run locally, and `/uto audit` and `/uto estimate` only read files 
 There's no build step and there are no dependencies.
 
 ```bash
-node scripts/check.js            # tests: rule size, modes, trimming, nudge, fail-safe
+node scripts/check.js            # tests: rule size, modes, trimming, memory, hooks via bash, speed
+node scripts/doctor.js           # health check of your install (read-only)
+node scripts/version-check.js origin/master   # shipped files changed? then the version must go up
 node scripts/estimate.js         # replay your sessions (--json for raw numbers)
 node scripts/startup-audit.js    # start-up cost per plugin
 claude plugin validate .         # manifest check
