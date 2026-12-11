@@ -1,6 +1,6 @@
 {
   "name": "ultimate-token-optimizer",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "One merged token-saving mode that keeps results intact: concise output, complete and verified work, lean context. Built on caveman + ponytail rules; uses token-optimizer for measurement.",
   "author": {
     "name": "dave-aws",
@@ -98,11 +98,11 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell",
+        "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
-            "command": "command -v node >/dev/null 2>&1 || exit 0; R=$(printf %s \"${CLAUDE_PLUGIN_ROOT}\" | sed 's|^/\\([a-zA-Z]\\)/|\\1:/|'); node \"$R/hooks/memory.js\"; exit 0",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; R=$(printf %s \"${CLAUDE_PLUGIN_ROOT}\" | sed 's|^/\\([a-zA-Z]\\)/|\\1:/|'); node \"$R/hooks/guard.js\"; exit 0",
             "timeout": 10
           }
         ]

@@ -5,6 +5,7 @@
 //   PostToolUse(Bash|PowerShell)          a later success of the same command closes the lesson with its fix
 //   PostToolUse(Edit|Write|...)           note edited files (they become part of a fix) and mark checks stale
 //   PreToolUse(Bash|PowerShell)           deny a deploy/push when tests haven't passed since the last edit
+//                                         (plugin.json runs guard.js, which calls deployCheck())
 //
 // Opt out of the deploy check per command with the comment "# uto:ship".
 const fs = require('fs');
@@ -13,6 +14,8 @@ const crypto = require('crypto');
 const { writeAtomic, resolveDataDir } = require('./rules');
 
 const MAX_LESSONS = 50, SHOW_AT_START = 5, EXPIRE_DAYS = 30;
+// Loop guard: the same failure this many times in one session gets a nudge, then a stop.
+const LOOP_WARN = 3, LOOP_STOP = 5;
 const IMPORTANT = /error|fail|exception|traceback|panic|fatal|denied|not found|cannot|unable|invalid|undefined|missing/i;
 const CHECK = /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(test|build|lint|typecheck|check)\b|\b(pytest|tox|jest|vitest|mocha|tsc|eslint|ruff|mypy|cargo\s+(test|build|check|clippy)|go\s+(test|build|vet)|dotnet\s+(test|build)|mvn\s+(test|verify|package)|gradle\w*\s+(test|build|check)|make(\s+(test|check|build))?$|phpunit|rspec|node\s+scripts\/check\.js)\b/i;
 // Matched against each simple command (see segments()), so text inside a commit message never counts.
@@ -156,9 +159,10 @@ function onFailure(input) {
   const db = load(input.cwd);
   const sig = signature(cmd), err = errorKey(input.error);
   if (CHECK.test(cmd)) db.lastCheck = { cmd: redact(cmd).slice(0, 200), at: Date.now(), ok: false };
+  const loop = loopNote(db, input.session_id, sig, err);
   if (oneOff(cmd)) {
-    if (CHECK.test(cmd)) save(input.cwd, db);
-    return '';
+    save(input.cwd, db);
+    return loop;
   }
   let lesson = db.lessons.find((l) => l.sig === sig && l.error === err);
   let note = '';
@@ -180,7 +184,19 @@ function onFailure(input) {
   }
   if (!lesson.fix) db.pending = { sig, error: err, files: [], at: Date.now() };
   save(input.cwd, db);
-  return note;
+  return [note, loop].filter(Boolean).join('\n');
+}
+
+// Counts the same failure (signature and error line) within one session. Another failure starts a
+// new count; a success of the same command clears it (see onSuccess).
+function loopNote(db, sid, sig, err) {
+  const key = `${sig}|${err}`;
+  const l = db.loop && db.loop.sid === (sid || '') && db.loop.key === key ? db.loop : { sid: sid || '', key, n: 0 };
+  l.n++;
+  db.loop = l;
+  if (l.n >= LOOP_STOP) return `UTO loop guard: \`${sig}\` has failed the same way ${l.n} times this session. Stop retrying it. Tell the user what you tried and what the error says, and ask how to proceed.`;
+  if (l.n === LOOP_WARN) return `UTO loop guard: \`${sig}\` failed the same way ${l.n} times this session. Do not rerun it unchanged: reread the error, check your assumptions, and change the approach.`;
+  return '';
 }
 
 function onSuccess(input) {
@@ -194,6 +210,7 @@ function onSuccess(input) {
   if (CHECK.test(cmd)) { db.lastCheck = { cmd: redact(cmd).slice(0, 200), at: now, ok: true }; dirty = true; }
   // A recalled fix that was followed by a success worked; it stays.
   for (const l of db.lessons) if (l.recalled && l.sig === sig) { delete l.recalled; dirty = true; }
+  if (db.loop && db.loop.key.startsWith(`${sig}|`)) { db.loop = null; dirty = true; }
   const p = db.pending;
   if (p && p.sig === sig) {
     const lesson = db.lessons.find((l) => l.sig === p.sig && l.error === p.error);
@@ -262,7 +279,7 @@ function forget(cwd, which) {
   return 1;
 }
 
-module.exports = { signature, segments, shellEdits, errorKey, oneOff, describeFix, load, save, storeFile, onFailure, onSuccess, onEdit, deployCheck, digest, list, learn, forget, CHECK, DEPLOY };
+module.exports = { projectRoot, LOOP_WARN, LOOP_STOP, signature, segments, shellEdits, errorKey, oneOff, describeFix, load, save, storeFile, onFailure, onSuccess, onEdit, deployCheck, digest, list, learn, forget, CHECK, DEPLOY };
 
 if (require.main === module) {
   let raw = '';
