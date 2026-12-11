@@ -1,0 +1,9 @@
+Ultimate Token Optimizer
+
+Output-style rules are adapted from caveman
+  Copyright (c) 2026 Julius Brussee, licensed under Apache-2.0 / MIT.
+Code-minimalism rules are adapted from ponytail
+  Copyright (c) 2026 Dietrich Gebert, licensed under MIT.
+
+token-optimizer (Copyright (C) 2026 Alex Greenshpun) is not included or copied.
+This plugin only invokes it when installed.
