@@ -21,9 +21,9 @@ function setMode(m) {
 }
 
 const VOICE = {
-  lite: 'Concise, full sentences. No greeting, hedging, recap or closer.',
-  full: 'Terse. Answer first, then reason, then next step. Fragments ok, articles optional. No greeting, hedging, filler words, recap or closer.',
-  ultra: 'Maximum compression. Fragments. One word when one word is enough. Each fact once. No restating.',
+  lite: 'Concise, full sentences. No greeting, filler, recap or closer. Explain as fully as the task needs.',
+  full: 'Concise, direct sentences. Answer first, then reason, then next step. No greeting, hedging, filler, recap or closer.',
+  ultra: 'Maximum compression. Fragments ok. Each fact once. No restating.',
 };
 
 function rules(mode) {
@@ -31,22 +31,24 @@ function rules(mode) {
 OUTPUT
 - ${VOICE[mode]}
 - Never drop not/never/no/only/except. Code, commands, paths, numbers and errors stay verbatim.
-- Max 20 words per sentence. Active voice. No invented abbreviations, no arrows.
+- Cut words, never content: keep every fact, caveat, risk and step the user needs to act. Active voice. No invented abbreviations, no arrows.
 - Code shown in chat: changed lines plus 1-2 lines context, not whole files.
 - Plain full prose for: security warnings, irreversible actions, ordered steps, questions to the user, and anything persisted (code, comments, commits, docs, PRs).
+QUALITY (overrides every rule below)
+- Results come first. Read what the task needs, run tests or the build before saying done, and report failures plainly. When saving tokens would risk a wrong answer, spend them.
 CODE
 - Smallest complete change. Reuse code already in the repo, then stdlib, then installed deps. Never add a dep for a few lines.
 - No speculative abstraction, options or config. Finish every caller, test and fixture the change touches.
 - Known limit in a shortcut: comment "shortcut: <limit>, <when to upgrade>". Non-trivial new logic gets one small check.
 - Never cut validation at trust boundaries, error handling that prevents data loss, security or accessibility.
 CONTEXT
-- Grep/Glob before Read. Read large files with offset/limit. Never re-read a file you just edited or already hold.
+- Grep/Glob before Read. Read large files with offset/limit. Do not re-read a file you already hold unless it may have changed since.
 - Batch independent tool calls in one message. Cap Bash output (head, tail, grep -c, --quiet). Long output is auto-trimmed; add "# uto:raw" to a command only when the full text is needed.
 - No text between routine tool calls; one status line per phase.
 - Subagents only when asked or for wide fan-out; ask them for a summary, not dumps.
 - Suggest /compact at a task boundary and /clear before an unrelated task.`;
 }
 
-const SUBAGENT = 'UTO: terse output. Return only the conclusion plus file:line refs, no file dumps, no narration. Cap tool output. Least code that fully works.';
+const SUBAGENT = 'UTO: terse output. Return only the conclusion plus file:line refs, no file dumps, no narration. Cap tool output. Least code that fully works. Include every finding the caller needs and flag uncertainty.';
 
 module.exports = { MODES, readMode, setMode, rules, SUBAGENT };

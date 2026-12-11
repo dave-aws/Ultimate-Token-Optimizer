@@ -81,13 +81,16 @@ assert(say('/uto forget all').includes('Forgot'));
 assert(say('/uto lessons').includes('No lessons'));
 
 // Bash output trimming
-const { compress } = require('../hooks/trim-bash');
+const { compress, trimResult } = require('../hooks/trim-bash');
 const long = Array.from({ length: 1000 }, (_, i) => (i === 500 ? 'ERROR: boom at line 500' : `ok line ${i}`)).join('\n');
 const short = compress(long);
 assert(short.split('\n').length < 120, 'long output trimmed');
 assert(short.includes('ERROR: boom at line 500'), 'error line from middle kept');
 assert(short.includes('ok line 0') && short.includes('ok line 999'), 'head and tail kept');
 assert.strictEqual(compress('a\nb'), 'a\nb', 'short output untouched');
+assert(trimResult('npm test', { stdout: long }), 'build/test output trimmed');const huge = Array.from({ length: 3000 }, (_, i) => `line ${i}`).join('\n');
+assert(trimResult('git log', { stdout: huge }), 'deliberate read past 2000 lines still trimmed');
+for (const c of ['cat big.js', 'cd x && sed -n 1,900p a.js', 'git diff', 'npm test | tail -200']) assert.strictEqual(trimResult(c, { stdout: long }), null, `deliberate read untouched: ${c}`);
 assert.strictEqual(compress('x\nx\nx'), 'x  [×3]', 'repeats collapsed');
 assert.strictEqual(compress('\x1b[32mgreen\x1b[0m'), 'green', 'ANSI stripped');
 assert.strictEqual(compress('10%\r50%\r100%'), '100%', 'progress redraws collapsed');

@@ -47,14 +47,14 @@ I'd keep [token-optimizer](https://github.com/alexgreensh/token-optimizer) on. U
 
 ## What it does
 
-**It keeps one short rulebook instead of three long ones.** Claude is told to answer first and skip the filler, to make the smallest change that fully works, to search before reading files and never re-read one it just edited. It never shortens anything that matters: code, error messages, paths, numbers, warnings, or a "not". The whole thing is about 410 tokens.
+**It keeps one short rulebook instead of three long ones.** Claude is told to answer first and skip the filler, to make the smallest change that fully works, to search before reading files and not to re-read a file that hasn't changed. One rule outranks all the others: results come first. Claude still reads what the task needs, runs the tests or build before saying it's done, and spends tokens whenever saving them would risk a wrong answer. It cuts words, never content: code, error messages, paths, numbers, warnings, caveats, steps and every "not" stay. The whole thing is about 480 tokens.
 
 **It trims long command output before Claude reads it.** When a command prints hundreds of lines, Claude rarely needs all of them, but every line stays in the conversation and gets re-sent on every later turn. UTO keeps:
 - the start and the end of the output,
 - every line in between that looks like an error or a warning,
 - a note saying what it dropped.
 
-It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, test runners and `git clone`. The command itself still runs exactly as written. If you want the full output, add `# uto:raw` to the command.
+It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, test runners and `git clone`. The command itself still runs exactly as written. Output Claude asked for on purpose, such as `cat`, `sed -n`, `grep`, `head`, `tail` or `git diff`, is left whole up to 2,000 lines. If you want the full output of anything else, add `# uto:raw` to the command.
 
 **It tells you when the conversation has got too big.** Every message you send makes Claude re-read the entire conversation so far. Once that passes about 150k tokens, Claude mentions, once, that it's a good moment to `/compact` (same task) or `/clear` (new task). On my machine, three quarters of all tokens were spent in conversations that were already that big, so this is the nudge that matters most.
 
@@ -128,7 +128,7 @@ It doesn't measure shorter answers or smaller diffs. For those, caveman and pony
 
 | | |
 |---|---|
-| `/uto full` | The default. Short and direct. |
+| `/uto full` | The default. Short, direct, complete sentences. |
 | `/uto lite` | Concise, but in full sentences. |
 | `/uto ultra` | As short as possible. |
 | `/uto off` | Turns it off. `stop uto` and `normal mode` work too. |
@@ -153,6 +153,7 @@ Your mode is remembered between sessions. If another plugin already uses `/uto`,
 It can happen, which is why the trimming is careful:
 - Error and warning lines are always kept.
 - Output under about 150 lines is left alone, apart from noise cleanup.
+- File reads, diffs and searches Claude asked for are never trimmed below 2,000 lines.
 - The note in the output tells Claude exactly how many lines it didn't see and how to get them.
 
 The worst case is one extra command. If a command's full output matters, add `# uto:raw`.

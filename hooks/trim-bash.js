@@ -20,6 +20,8 @@ const NOISE = [
   /^\s*(remote: )?(Counting|Compressing|Receiving|Resolving|Enumerating) objects/,
 ];
 const NOISE_MIN = 30;
+const DELIBERATE_MAX = 2000; // lines
+const DELIBERATE = /^\s*(cat|type|sed|awk|head|tail|grep|rg|find|ls|dir|wc|jq|Get-Content|Select-String|gc|git\s+(diff|show|log|blame|grep))\b/i;
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
 
@@ -67,8 +69,11 @@ function compress(text) {
 // Returns the replacement tool output, or null when trimming isn't worth it.
 function trimResult(command, res) {
   if ((command || '').includes('uto:raw') || res.isImage) return null;
-  if (typeof res.stdout !== 'string' && typeof res.stderr !== 'string') return null;
+  // Output Claude scoped on purpose (file reads, diffs, searches) is the content it needs: keep it
+  // whole unless it is so large that it was almost certainly a mistake (an unbounded cat or git log).
   const before = (res.stdout || '') + (res.stderr || '');
+  if (DELIBERATE.test((command || '').split(/&&|\|\||;|\|/).pop()) && before.split('\n').length <= DELIBERATE_MAX) return null;
+  if (typeof res.stdout !== 'string' && typeof res.stderr !== 'string') return null;
   const stdout = compress(res.stdout || ''), stderr = compress(res.stderr || '');
   if (before.length - (stdout.length + stderr.length) < MIN_SAVING) return null;
   return { stdout, stderr, interrupted: !!res.interrupted, isImage: false };

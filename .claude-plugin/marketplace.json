@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "ultimate-token-optimizer",
-      "description": "One merged token-saving mode: terse output, least code, lean context.",
+      "description": "One merged token-saving mode that keeps results intact: concise output, complete and verified work, lean context.",
       "source": "./",
       "category": "productivity"
     }

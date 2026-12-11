@@ -84,7 +84,7 @@ process.stdin.on('end', () => {
       if (mode === 'off') return process.exit(0);
       const parts = [];
       // Every reminder stays in history, so send one every REMIND_EVERY prompts, not each turn.
-      if (tick() % REMIND_EVERY === 0) parts.push(`UTO:${mode}. Terse, least code, no re-reads, capped tool output.`);
+      if (tick() % REMIND_EVERY === 0) parts.push(`UTO:${mode}. Concise output, complete and verified work, no redundant reads.`);
       try { const n = nudge(input); if (n) parts.push(n); } catch { /* fail open */ }
       if (parts.length) emit('UserPromptSubmit', parts.join('\n'));
     }
