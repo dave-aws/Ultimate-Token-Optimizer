@@ -6,6 +6,8 @@ Each idea is adapted to UTO's constraints: plain Node with no dependencies (god-
 Size: S is under 50 lines, M is one new hook or module, L is several files.
 
 Shipped in 0.11.0: ✅ 1, 2, 3, 4, 5, 7, 8, 9, 11, 22, 23, 25, 29, 30, 31, 32, 36, 37, 47.
+Shipped in 0.12.0: ✅ 51, 52, 53.
+Shipped in 0.13.0: ✅ 10, 26, 27 (as 54 and 62), 54 to 63.
 
 ## A. Safety guards (PreToolUse / UserPromptSubmit)
 1. ✅ **Secret in prompt** (S): when a pasted prompt holds a key (`AKIA…`, `ghp_…`, `sk-…`, `glpat-…`, `xoxb-…`), block it before it enters the transcript. Reuse `SECRET` from `memory.js`.
@@ -76,6 +78,23 @@ Shipped in 0.11.0: ✅ 1, 2, 3, 4, 5, 7, 8, 9, 11, 22, 23, 25, 29, 30, 31, 32, 3
 48. **Per-layer savings table** (S): a README table in god-mode's style, but with our measured numbers and how they were measured.
 49. **Reproducible A/B benchmark** (L): run the same fixed tasks with the plugin on and off, and publish the token deltas. god-mode lists this as wanted but has none.
 50. **Shields badges** (S): add badges for version, CI status, rule-block size and license to the README.
+
+## K. Ideas from god-mode's tool stack, rebuilt in plain Node
+51. ✅ **Offload cut output to disk** (M, from Context Mode): trimmed shell output is saved whole to `<data>/uto-out/`, and the note gives the path instead of asking for a rerun. An MCP result over 40k chars is saved whole too; Claude sees the first 8k chars and the path.
+52. ✅ **TOON for JSON** (M, from MCP Compressor): lists of like objects become one header and one row per item, with nested fields as dotted columns. Used only when 20% smaller than minified JSON; numbers past 15 digits keep the JSON as written.
+53. ✅ **Outline instead of a big read** (S, from jCodeMunch): the big-read deny carries a symbol map with line numbers, so Claude reads one range instead of the whole file.
+
+## L. Output and search savers (0.13.0; ideas from god-mode, RTK and Context Mode)
+54. ✅ **Repeated output** (from #10): same command, same output in a session becomes one line. Bash only: the Grep tool's output shape is not safe to rewrite.
+55. ✅ **Read after Write** (S): a whole Read of a file Claude just wrote is a re-read.
+56. ✅ **Library stack frames** (S, RTK): a run of 3+ library frames keeps the first.
+57. ✅ **Similar lines** (S, RTK): 4+ lines equal but for numbers keep the first and last.
+58. ✅ **Blobs** (S): base64 and hex over 300 chars become a length.
+59. ✅ **Short paths** (S): the working folder prefix becomes `./`, in every spelling.
+60. ✅ **Generated hunks in diffs** (S, RTK): lockfiles, minified files, maps and snapshots.
+61. ✅ **Passing runs** (S, RTK): a successful test or build run keeps its summary.
+62. ✅ **Recursive search guard** (S, #26 and #27): `grep -r` and `find` from the root with a vendor folder present.
+63. ✅ **Build noise** (S, RTK): Docker, Gradle, Maven and bundler progress lines.
 
 ## Not taken
 - **12 MCP servers and the UI stack:** each server adds startup tokens, which works against UTO's goal.

@@ -80,7 +80,10 @@ function sessionWork(transcript, cwd) {
 function resetReads(input) {
   try {
     const { readsFile } = require('./guard');
-    if (input.session_id && /^(compact|clear)$/.test(input.source || '')) fs.rmSync(readsFile(input), { force: true });
+    if (input.session_id && /^(compact|clear)$/.test(input.source || '')) {
+      fs.rmSync(readsFile(input), { force: true });
+      fs.rmSync(require('./trim-bash').outputsFile(input), { force: true });
+    }
     if (input.source === 'startup') {
       const dir = path.dirname(readsFile(input));
       for (const f of fs.readdirSync(dir)) {

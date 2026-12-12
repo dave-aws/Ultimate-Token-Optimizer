@@ -96,4 +96,34 @@ module.exports = [
     out: JSON.stringify({ items: pad(300, (i) => ({ id: i, title: `issue ${i}`, state: i % 7 ? 'open' : 'closed' })) }),
     keep: ['"id":299,"title":"issue 299"', '"id":150,"title":"issue 150"'],
   },
+  {
+    name: 'docker build (BuildKit)',
+    out: long('docker', (i) => `#${i} [internal] load metadata for docker.io/library/node:20`, [
+      '#12 [4/7] RUN npm ci',
+      '#12 4.211 npm ERR! code ERESOLVE',
+      '#12 4.212 npm ERR! Could not resolve dependency: peer react@"^17" from x@1.0.0',
+      '#12 ERROR: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1',
+    ], (i) => `#${i} CACHED`),
+    keep: ['npm ERR! code ERESOLVE', 'Could not resolve dependency', 'did not complete successfully: exit code: 1'],
+  },
+  {
+    name: 'gradle',
+    out: long('gradle', (i) => `> Task :lib${i}:compileJava UP-TO-DATE`, [
+      '> Task :app:compileJava FAILED',
+      'App.java:12: error: cannot find symbol',
+      '    Foo.bar();',
+      'FAILURE: Build failed with an exception.',
+    ], (i) => `> Task :mod${i}:processResources NO-SOURCE`),
+    keep: ['> Task :app:compileJava FAILED', 'App.java:12: error: cannot find symbol', 'Foo.bar();', 'FAILURE: Build failed'],
+  },
+  {
+    name: 'node stack through node_modules',
+    out: long('node', (i) => `debug step ${i}`, [
+      'TypeError: Cannot read properties of undefined (reading \'id\')',
+      '    at getUser (/app/src/users.js:41:18)',
+      ...pad(6, (i) => `    at Layer.handle (/app/node_modules/express/lib/router/layer${i}.js:95:5)`),
+      '    at main (/app/src/server.js:9:3)',
+    ], (i) => `debug tail ${i}`),
+    keep: ["TypeError: Cannot read properties of undefined (reading 'id')", '/app/src/users.js:41:18', '/app/src/server.js:9:3'],
+  },
 ];

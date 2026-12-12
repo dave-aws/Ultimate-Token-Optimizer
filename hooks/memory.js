@@ -279,7 +279,7 @@ function forget(cwd, which) {
   return 1;
 }
 
-module.exports = { projectRoot, LOOP_WARN, LOOP_STOP, signature, segments, shellEdits, errorKey, oneOff, describeFix, load, save, storeFile, onFailure, onSuccess, onEdit, deployCheck, digest, list, learn, forget, CHECK, DEPLOY };
+module.exports = { redact, projectRoot, LOOP_WARN, LOOP_STOP, signature, segments, shellEdits, errorKey, oneOff, describeFix, load, save, storeFile, onFailure, onSuccess, onEdit, deployCheck, digest, list, learn, forget, CHECK, DEPLOY };
 
 if (require.main === module) {
   let raw = '';
@@ -295,6 +295,7 @@ if (require.main === module) {
         if (note) out = { hookEventName: event, additionalContext: note };
       } else if (event === 'PostToolUse' && EDIT_TOOLS.test(tool)) {
         onEdit(input);
+        if (tool === 'Write') require('./guard').noteWrite(input);
       } else if (event === 'PostToolUse') {
         onSuccess(input);
       } else if (event === 'PreToolUse') {

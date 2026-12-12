@@ -211,6 +211,10 @@ assert(!loopFail().includes('loop guard'), 'success resets the loop count');
   fs.writeFileSync(big, 'z'.repeat(70000));
   assert(rd(big).includes('~18k tokens'), 'big whole read denied once');
   assert.strictEqual(rd(big), '', 'big read goes through on retry');
+  const big2 = path.join(proj, 'big2.js');
+  fs.writeFileSync(big2, Array.from({ length: 3000 }, (_, i) => (i % 100 ? `  x(${i}, 'a line of filler to pass 60 KB');` : `function f${i}(a) {`)).join('\n'));
+  const r2 = rd(big2);
+  assert(r2.includes('3000 lines') && r2.includes('101: function f100(a) {') && !r2.includes('x(5)'), 'big read deny carries an outline with line numbers');
 }
 
 // After compaction: open tasks and files edited this session come back from the transcript.
@@ -304,7 +308,13 @@ const short = compress(long);
 assert.strictEqual(trimResult('rtk git log', { stdout: long, stderr: '' }), null, 'RTK output is not trimmed twice');
 assert(short.split('\n').length < 120, 'long output trimmed');
 assert(short.includes('ERROR: boom at line 500'), 'error line from middle kept');
-assert(short.includes('ok line 501') && short.includes('ok line 502') && !short.includes('ok line 503'), 'two lines after an error kept for context');
+{
+  // Lines without digits, so the similar-line fold stays out of it.
+  const word = (i) => `step ${String.fromCharCode(97 + (i % 26), 97 + ((i / 26) | 0) % 26)}`;
+  const varied = compress(Array.from({ length: 600 }, (_, i) => (i === 300 ? 'ERROR: boom' : word(i))).join('\n'));
+  assert(varied.includes(word(299)) && varied.includes(word(301)) && varied.includes(word(302)) && !varied.includes(word(303)), 'one line before and two after an error kept for context');
+}
+assert(short.includes('ok line 501') && short.includes('ok line 502') && /\[uto: \d+ similar lines\]/.test(short), 'context kept, similar lines folded');
 assert(short.includes('ok line 0') && short.includes('ok line 999'), 'head and tail kept');
 assert.strictEqual(compress('a\nb'), 'a\nb', 'short output untouched');
 assert(trimResult('npm test', { stdout: long }), 'build/test output trimmed');
@@ -343,6 +353,14 @@ assert.strictEqual(trimResult('cat data.json', { stdout: prettyJson }), null, 'd
 const post = (cmd, stdout) => hook('trim-bash.js', JSON.stringify({ tool_input: { command: cmd }, tool_response: { stdout, stderr: '', interrupted: false, isImage: false } }));
 hook('prompt-tick.js', '{"prompt":"/uto full"}');
 assert(JSON.parse(post('npm test', long)).hookSpecificOutput.updatedToolOutput.stdout.length < long.length / 5, 'hook trims');
+{
+  const again = JSON.parse(post('npm test', long)).hookSpecificOutput.updatedToolOutput.stdout;
+  assert(again.startsWith('[uto: same output as the last time') && again.length < 300, 'same command, same output: one line');
+  assert(JSON.parse(post('npm test', `${long}\nchanged`)).hookSpecificOutput.updatedToolOutput.stdout.includes('changed'), 'changed output shown');
+  const out = JSON.parse(post('npm run lint', long)).hookSpecificOutput.updatedToolOutput.stdout;
+  const file = out.match(/Full output saved: (\S+) \(/)[1];
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), long, 'cut output saved whole, path given instead of a rerun');
+}
 assert.strictEqual(post('npm test # uto:raw', long), '', 'uto:raw opts out');
 assert.strictEqual(post('ls', 'a\nb'), '', 'small output passes through');
 assert.strictEqual(hook('trim-bash.js', 'not json'), '', 'bad input fails open');
@@ -367,6 +385,72 @@ assert(doctor().includes('Error memory') && doctor().includes('token-optimizer n
   assert(mixed[0].type === 'image' && mixed[0].data === 'xyz', 'non-text blocks kept');
   assert.strictEqual(mcp([{ type: 'text', text: '{"a": 1}' }]), null, 'small MCP output passes through');
   assert.strictEqual(mcp(prettyJson, 'Read'), null, 'non-MCP tools untouched');
+  // A result over 40k chars is saved whole; Claude sees a preview and the path.
+  const huge = JSON.stringify({ text: 'w'.repeat(60000) });
+  const off = mcp([{ type: 'text', text: huge }]);
+  const saved = off[0].text.match(/Full result saved: (\S+)\. /)[1];
+  assert(off[0].text.length < 9000 && fs.readFileSync(saved, 'utf8') === huge, 'big MCP result offloaded to a file, preview kept');
+}
+
+// TOON: lists of like objects become one header and one row each; the data reads back the same.
+{
+  const { toon } = require('../hooks/trim-bash');
+  const rows = Array.from({ length: 30 }, (_, i) => ({ n: i, title: 'Fix, part ' + i, user: { login: 'u' + i }, ok: i % 2 === 0, body: i % 3 ? null : 'a\nb' }));
+  const t = tighten(JSON.stringify(rows, null, 2));
+  assert(t.includes('[30]{n,title,user.login,ok,body}:') && t.includes('  3,"Fix, part 3",u3,false,"a\\nb"'), 'uniform list shown as a TOON table');
+  assert(t.length < JSON.stringify(rows).length * 0.8, 'TOON is used only when clearly smaller');
+  assert.strictEqual(toon({ a: '1', b: 'x y', c: [true, ''], 'd.e': {} }), 'a: "1"\nb: x y\nc[2]: true,""\n"d.e": {}', 'strings that could be read as something else are quoted');
+  assert(tighten('[' + Array(30).fill('{"id": 12345678901234567, "v": 1}').join(', ') + ']').startsWith('[{'), 'numbers past 15 digits keep JSON as written');
+}
+
+// Output savers: frames, blobs, build noise, passing runs, generated diffs, short paths.
+{
+  const tb = require('../hooks/trim-bash');
+  const pad = (n) => Array.from({ length: n }, (_, i) => `line ${String.fromCharCode(97 + (i % 26), 97 + ((i / 26) | 0) % 26)}`);
+  // Library stack frames fold; the app frame and the first library frame stay.
+  const trace = ['TypeError: x is undefined', '    at run (C:/app/src/main.js:10:3)', ...Array.from({ length: 8 }, (_, i) => `    at f${i} (C:/app/node_modules/lib/i${i}.js:1:1)`), '    at main (C:/app/src/index.js:2:1)'];
+  const ft = compress([...pad(10), ...trace].join('\n'));
+  assert(ft.includes('src/main.js:10') && ft.includes('i0.js') && !ft.includes('i5.js') && ft.includes('[uto: 7 more library frames]') && ft.includes('src/index.js'), 'library frames folded, app frames kept');
+  const py = ['Traceback (most recent call last):', '  File "/app/x.py", line 3, in <module>', '    go()', ...['a', 'b', 'c', 'd'].flatMap((m) => [`  File "/usr/lib/python3.12/site-packages/req/${m}.py", line 9, in ${m}`, `    return ${m}()`]), 'ValueError: bad'];
+  const pt = compress([...pad(10), ...py].join('\n'));
+  assert(pt.includes('/app/x.py') && pt.includes('req/a.py') && pt.includes('return a()') && !pt.includes('req/c.py') && pt.includes('ValueError: bad'), 'python library frames folded with their source lines');
+  // Blobs.
+  const blob = 'Zm9v' + 'YmFy1234'.repeat(100);
+  assert(compress([...pad(10), `data: ${blob}`].join('\n')).includes('[uto: 804-char blob]'), 'base64 blob elided');
+  // Build noise.
+  const docker = ['#5 [internal] load build context', '#5 transferring context: 2B done', '#6 CACHED', '> Task :app:compileJava UP-TO-DATE', '[INFO] Downloading from central: https://x/y.pom'];
+  assert.strictEqual(compress([...pad(30), ...Array(10).fill(docker).flat()].join('\n')).includes('Task :app'), false, 'docker/gradle/maven progress dropped');
+  // Passing test runs keep the summary; a warning keeps the normal trim.
+  const run = [...pad(100), 'Tests: 0 failed, 42 passed', 'Time: 3s'].join('\n');
+  const p = tb.trimResult('npm test', { stdout: run, stderr: '' });
+  assert(p.stdout.startsWith('[uto: passed;') && p.stdout.includes('42 passed') && p.stdout.split('\n').length <= 16, 'passing test run: summary only');
+  assert(!(tb.trimResult('npm test', { stdout: run.replace('line ab', 'warning: deprecated'), stderr: '' })?.stdout || '').startsWith('[uto: passed'), 'warning: normal trim');
+  assert(!tb.trimResult('docker logs app', { stdout: run, stderr: '' })?.stdout.startsWith('[uto: passed'), 'only test/build commands');
+  // Generated files in diffs.
+  const diff = ['diff --git a/src/a.js b/src/a.js', '--- a/src/a.js', '+++ b/src/a.js', '@@ -1 +1 @@', '-x', '+y', 'diff --git a/package-lock.json b/package-lock.json', 'index 1..2 100644', '--- a/package-lock.json', '+++ b/package-lock.json', ...Array.from({ length: 300 }, (_, i) => `+  "dep${i}": "1.0.${i}",`), 'diff --git a/README.md b/README.md', '@@ -1 +1 @@', '+hi'].join('\n');
+  const d = tb.trimResult('git diff', { stdout: diff, stderr: '' }).stdout;
+  assert(d.includes('+y') && d.includes('+++ b/package-lock.json') && d.includes('300 diff lines of package-lock.json omitted') && !d.includes('dep5') && d.includes('+hi'), 'lockfile hunks folded, code hunks kept');
+  assert.strictEqual(tb.trimResult('git diff', { stdout: diff.replace(/package-lock\.json/g, 'src/b.js'), stderr: '' }), null, 'plain diffs untouched');
+  // Paths under the working folder.
+  const cwd = 'C:\\Users\\me\\proj';
+  const paths = Array.from({ length: 6 }, (_, i) => `C:\\Users\\me\\proj\\src\\f${i}.ts(1,1): note`).concat('/c/Users/me/proj/x.js', 'C:\\Users\\me\\project2\\y.js').join('\n');
+  const sp = tb.shortPaths(paths, cwd);
+  assert(sp.startsWith('[uto: ./ is C:\\Users\\me\\proj]') && sp.includes('.\\src\\f0.ts') && sp.includes('./x.js') && sp.includes('C:\\Users\\me\\project2'), 'cwd prefix shortened in every spelling, siblings untouched');
+  assert.strictEqual(tb.shortPaths('C:\\Users\\me\\proj\\a.js', cwd), 'C:\\Users\\me\\proj\\a.js', 'a few paths: unchanged');
+}
+// Recursive searches through dependency folders; read after write.
+{
+  fs.mkdirSync(path.join(proj, 'node_modules'), { recursive: true });
+  const s = (c) => g.searchCheck(c, proj);
+  assert(s('grep -rn "foo" .').includes('node_modules') && s('find . -name "*.js"').includes('node_modules') && s('grep -r foo').includes('--exclude-dir'), 'root-wide recursive search denied');
+  for (const c of ['grep -rn foo src', 'grep -rn --exclude-dir=node_modules foo .', 'find src -name x', "find . -name '*.js' -not -path './node_modules/*'", 'rg foo', 'grep foo a.txt', 'git grep foo']) assert.strictEqual(s(c), '', `allowed: ${c}`);
+  assert.strictEqual(g.commandCheck('grep -rn foo . # uto:allow', proj), '', 'uto:allow lets it through');
+  const w = path.join(proj, 'written.js');
+  fs.writeFileSync(w, 'q'.repeat(5000));
+  const inp = { session_id: 'ww', cwd: proj, tool_input: { file_path: w, content: 'q'.repeat(5000) } };
+  g.noteWrite(inp);
+  assert(g.repeatCheck(inp, proj).includes('written in full by you'), 'whole read right after Write denied once');
+  assert.strictEqual(g.repeatCheck(inp, proj), '', 'then goes through');
 }
 
 // Compaction: instructions for the summary, and the current state re-injected afterwards.
@@ -428,6 +512,27 @@ const est2 = JSON.parse(execFileSync('node', [path.join(__dirname, 'estimate.js'
 assert(est2.shellCommands === 2 && est2.shellTrimmed === 1, 'estimator trims match the hook');
 assert(est2.mcpResults === 1 && est2.mcpTightened === 1 && est2.mcpTokensRemoved > 0, 'estimator replays MCP results through the MCP hook');
 assert('knownFixRecallRate' in est2, 'recall rate reported separately');
+
+// Saved output is redacted; settings changes need an explicit flag, keep a backup, and reject bad input.
+{
+  const ghKey = 'ghp_' + 'Ab1'.repeat(10); // built at runtime so this file holds no key-shaped string
+  const saved = fs.readFileSync(require('../hooks/stash').stash(`log\nGITHUB=${ghKey}\nok`), 'utf8');
+  assert(!saved.includes(ghKey) && saved.includes('[redacted]'), 'secrets redacted in saved output');
+  const settings = path.join(tmp, 'settings.json');
+  fs.writeFileSync(settings, JSON.stringify({ model: 'opus[1m]', enabledPlugins: { 'a@m': true, 'b@m': true } }));
+  const run = (script, ...a) => { try { return execFileSync('node', [path.join(__dirname, script), ...a], { env }).toString(); } catch (e) { return `FAIL ${e.stdout}`; } };
+  const conf = () => JSON.parse(fs.readFileSync(settings, 'utf8'));
+  assert(run('autocompact.js').includes('Suggested: 30%'), '1M model: suggest 30%');
+  assert.strictEqual(conf().env, undefined, 'showing changes nothing');
+  run('autocompact.js', '--set', '30');
+  assert(conf().env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === '30' && conf().enabledPlugins['a@m'] && fs.existsSync(`${settings}.uto-bak`), 'autocompact set, rest kept, backup made');
+  assert(run('autocompact.js', '--set', '200').startsWith('FAIL') && conf().env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === '30', 'out-of-range value rejected');
+  run('autocompact.js', '--off');
+  assert.strictEqual(conf().env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, undefined, 'autocompact removed');
+  assert(run('startup-audit.js', '--disable', 'zz@m').startsWith('FAIL') && conf().enabledPlugins['a@m'] === true, 'unknown plugin: nothing disabled');
+  run('startup-audit.js', '--disable', 'a@m');
+  assert(conf().enabledPlugins['a@m'] === false && conf().enabledPlugins['b@m'] === true, 'only the named plugin disabled');
+}
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`ok: rule block ~${tokens} tokens; 1000-line Bash output cut ${saved}%`);

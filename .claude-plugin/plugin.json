@@ -1,6 +1,6 @@
 {
   "name": "ultimate-token-optimizer",
-  "version": "0.11.0",
+  "version": "0.14.0",
   "description": "One merged token-saving mode that keeps results intact: concise output, complete and verified work, lean context. Built on caveman + ponytail rules; uses token-optimizer for measurement.",
   "author": {
     "name": "dave-aws",

@@ -67,6 +67,26 @@ function commandCheck(cmd, cwd) {
       }
     }
   }
+  return searchCheck(cmd, cwd);
+}
+
+// ---- Recursive searches through dependency folders -------------------------------------------
+// grep -r and find from the project root also walk node_modules, .venv and friends: thousands of
+// useless lines. The Grep and Glob tools skip git-ignored files and cap their output. rg, git grep
+// and fd skip ignored files themselves, so they pass.
+const VENDOR_DIRS = ['node_modules', '.venv', 'venv', 'vendor', 'target', '.next', 'dist'];
+const RECURSIVE = /^(grep|egrep|fgrep)\b(?=.*\s-(\w*[rR]\w*|-recursive)\b)|^find(\s+\.\/?)?(\s+-|\s*$)|^ls\b(?=.*\s-\w*R)|^(Get-ChildItem|gci|dir|ls)\s+(?=.*-Recurse\b)/i;
+function searchCheck(cmd, cwd) {
+  for (const seg of segments(cmd)) {
+    if (!RECURSIVE.test(seg) || /--exclude-dir|-prune|-not\s+-path|!\s+-path|-Exclude\b|\|\s*(head|Select-Object)/i.test(seg)) continue;
+    // A search scoped to a subfolder (find src, grep -r x lib/) is fine; only the project root is checked.
+    const args = seg.replace(/'[^']*'|"[^"]*"/g, '""').split(/\s+/).slice(1).filter((a) => a && !a.startsWith('-'));
+    const target = /^find/i.test(seg) ? args[0] : /^grep|^[ef]grep/i.test(seg) ? args[1] : args[0];
+    if (target && !/^\.[\\/]?$/.test(target)) continue;
+    const found = VENDOR_DIRS.filter((d) => { try { return fs.statSync(path.join(cwd, d)).isDirectory(); } catch { return false; } });
+    if (!found.length) continue;
+    return `UTO: \`${seg.slice(0, 80)}\` also walks ${found.join(', ')}, which floods the context. Use the Grep or Glob tool (they skip git-ignored files and cap output), rg, or add --exclude-dir=${found[0]} (find: -not -path './${found[0]}/*'). To run it as is, add "# uto:allow".`;
+  }
   return '';
 }
 
@@ -180,10 +200,11 @@ function repeatCheck(input, cwd) {
   const prev = seen[key] || {}, stamp = `${Math.round(st.mtimeMs)}:${st.size}`;
   let reason = '';
   if (prev.stamp === stamp && !prev.warned && st.size >= SMALL_READ) {
-    reason = `UTO: ${name} was read in full earlier in this session and has not changed since, so its content is still in your context. Use that copy. If it has dropped out of your context, Read it again and it will go through.`;
+    reason = `UTO: ${name} was ${prev.wrote ? 'written in full by you' : 'read in full'} earlier in this session and has not changed since, so its content is still in your context. Use that copy. If it has dropped out of your context, Read it again and it will go through.`;
     seen[key] = { ...prev, warned: true };
   } else if (prev.stamp !== stamp && st.size > BIG_READ && !prev.big) {
-    reason = `UTO: ${name} is ~${Math.round(st.size / 4000)}k tokens, and the whole file stays in context for every later call. Grep for the part you need, then Read it with offset and limit. If you need all of it, Read it again and it will go through.`;
+    const map = outline(abs, st.size);
+    reason = `UTO: ${name} is ~${Math.round(st.size / 4000)}k tokens, and the whole file stays in context for every later call. ${map ? 'Its outline (line: definition) is below: Read' : 'Grep for the part you need, then Read'} it with offset and limit. If you need all of it, Read it again and it will go through.${map}`;
     seen[key] = { ...prev, big: true };
   } else if (prev.stamp !== stamp) seen[key] = { stamp, big: prev.big };
   else return '';
@@ -191,7 +212,51 @@ function repeatCheck(input, cwd) {
   return reason;
 }
 
-module.exports = { commandCheck, writeCheck, readCheck, repeatCheck, readsFile, findSecret, ignoreRules, ignored };
+// PostToolUse(Write), called from memory.js: the whole new content is in Claude's context, so a
+// whole Read of the unchanged file counts as a re-read.
+function noteWrite(input) {
+  const ti = input.tool_input || {};
+  if (!ti.file_path || typeof ti.content !== 'string') return;
+  try {
+    const abs = path.resolve(input.cwd || process.cwd(), ti.file_path), st = fs.statSync(abs);
+    const f = readsFile(input);
+    let seen = {};
+    try { seen = JSON.parse(fs.readFileSync(f, 'utf8')) || {}; } catch { /* first record */ }
+    seen[abs.replace(/\\/g, '/')] = { stamp: `${Math.round(st.mtimeMs)}:${st.size}`, wrote: true };
+    require('./rules').writeAtomic(f, JSON.stringify(seen));
+  } catch { /* no record: the read goes through */ }
+}
+
+// Symbol map of a big file, so Claude can Read just the range it needs (like a code index, without
+// one): definitions in common languages and markdown headings, with line numbers.
+const OUTLINE_MAX = 80, OUTLINE_BYTES = 5e6;
+const SYMBOL = new RegExp([
+  /^(export\s+(default\s+)?)?(declare\s+)?(abstract\s+)?(async\s+)?(function\*?|class|interface|type|enum|namespace)\s+[\w$]/.source,
+  /^(export\s+)?(const|let|var)\s+[\w$]+\s*=\s*(async\s*)?(\(|function|class|\w+\s*=>)/.source,
+  /^(module\.)?exports(\.\w+)?\s*=/.source,
+  /^\s{0,8}(async\s+)?def\s+\w|^\s{0,4}class\s+\w/.source,
+  /^\s{0,4}(pub(\([^)]*\))?\s+)?(async\s+)?(unsafe\s+)?(fn|struct|enum|trait|impl|mod)\b/.source,
+  /^func\s|^type\s+\w+\s+(struct|interface)/.source,
+  /^\s{0,4}((public|private|protected|internal|static|final|abstract|override|async|virtual)\s+)+[\w<>[\],\s]*\w+\s*\(/.source,
+  /^\s{2,4}(static\s+|async\s+|get\s+|set\s+)*(?!(if|for|while|switch|catch|return|else|do|try|with)\b)[\w$]+\s*\([^)]*\)\s*\{\s*$/.source,
+  /^#{1,3}\s+\S/.source,
+].join('|'));
+function outline(file, bytes) {
+  if (bytes > OUTLINE_BYTES) return '';
+  let lines;
+  try { lines = fs.readFileSync(file, 'utf8').split('\n'); } catch { return ''; }
+  const hits = [];
+  let fence = false;
+  lines.forEach((l, i) => {
+    if (/^\s*```/.test(l)) fence = !fence;
+    else if (!fence && SYMBOL.test(l)) hits.push(`${i + 1}: ${l.trim().slice(0, 100)}`);
+  });
+  if (hits.length < 3) return '';
+  const shown = hits.length > OUTLINE_MAX ? hits.filter((_, i) => i % Math.ceil(hits.length / OUTLINE_MAX) === 0) : hits;
+  return `\n${lines.length} lines.${shown.length < hits.length ? ` Every ${Math.ceil(hits.length / OUTLINE_MAX)}th of ${hits.length} definitions:` : ''}\n${shown.join('\n')}`;
+}
+
+module.exports = { outline, noteWrite, searchCheck, commandCheck, writeCheck, readCheck, repeatCheck, readsFile, findSecret, ignoreRules, ignored };
 
 if (require.main === module) {
   let raw = '';
