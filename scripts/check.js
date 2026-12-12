@@ -356,7 +356,7 @@ assert(JSON.parse(post('npm test', long)).hookSpecificOutput.updatedToolOutput.s
 {
   const again = JSON.parse(post('npm test', long)).hookSpecificOutput.updatedToolOutput.stdout;
   assert(again.startsWith('[uto: same output as the last time') && again.length < 300, 'same command, same output: one line');
-  assert(JSON.parse(post('npm test', `${long}\nchanged`)).hookSpecificOutput.updatedToolOutput.stdout.length > 300, 'changed output shown');
+  assert(JSON.parse(post('npm test', `${long}\nchanged`)).hookSpecificOutput.updatedToolOutput.stdout.includes('changed'), 'changed output shown');
   const out = JSON.parse(post('npm run lint', long)).hookSpecificOutput.updatedToolOutput.stdout;
   const file = out.match(/Full output saved: (\S+) \(/)[1];
   assert.strictEqual(fs.readFileSync(file, 'utf8'), long, 'cut output saved whole, path given instead of a rerun');
