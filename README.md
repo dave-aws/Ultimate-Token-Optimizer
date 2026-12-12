@@ -5,7 +5,7 @@
 <br><br>
 
 [![check](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml/badge.svg)](https://github.com/dave-aws/Ultimate-Token-Optimizer/actions/workflows/check.yml)
-![version](https://img.shields.io/badge/version-0.11.0-d48a2c?style=flat-square)
+![version](https://img.shields.io/badge/version-0.14.0-d48a2c?style=flat-square)
 ![dependencies](https://img.shields.io/badge/dependencies-0-6a83c4?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-6a83c4?style=flat-square)
 ![vibe coded](https://img.shields.io/badge/100%25-vibe%20coded-d48a2c?style=flat-square)
@@ -57,13 +57,15 @@ I'd keep [token-optimizer](https://github.com/alexgreensh/token-optimizer) on. U
 - every line in between that looks like an error, a warning or a failed assertion, plus the line before it (usually the file or test name) and the two after it (usually the stack trace),
 - a note saying what it dropped.
 
-It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, test runners and `git clone`. The command itself still runs exactly as written. Output Claude asked for on purpose, such as `cat`, `sed -n`, `grep`, `head`, `tail` or `git diff`, is left whole up to 2,000 lines. Output from a command that failed is never trimmed. If you want the full output of anything else, add `# uto:raw` to the command.
+It also strips colour codes, collapses progress bars and folds repeated lines. It removes the obvious noise from `pip install`, `npm`, `cargo`, Docker, Gradle, Maven, test runners and `git clone`. Stack frames inside libraries fold to one line, runs of lines that differ only in numbers keep their first and last, base64 blobs become a length, and paths under your project print as `./…`. A passing test run keeps only its summary. The same command printing the same output twice gets one line the second time. In `git diff`, lockfile and minified-file hunks become a one-line note. The command itself still runs exactly as written. Output Claude asked for on purpose, such as `cat`, `sed -n`, `grep`, `head`, `tail` or `git diff`, is left whole up to 2,000 lines. Output from a command that failed is never trimmed. If you want the full output of anything else, add `# uto:raw` to the command.
 
 **It tells you when the conversation has got too big.** Every message you send makes Claude re-read the entire conversation so far. Once that passes about 150k tokens (300k on a 1M-token window), Claude mentions, once, that it's a good moment to `/compact` (same task) or `/clear` (new task). On my machine, three quarters of all tokens were spent in conversations that were already that big, so this is the nudge that matters most.
 
 **It makes `/compact` leave a smaller summary.** Everything after a compaction re-reads its summary on every call. UTO tells the summarizer what to keep (your goal, decisions, changed files, open errors, commands that worked, next steps) and what to drop (search results, dead ends, file contents it can re-read). Right after compaction it adds the git branch, uncommitted files and the last test result straight from disk, so the summary doesn't need to carry them. Your own `/compact` instructions still win.
 
-**It shrinks MCP output without losing anything.** Pretty-printed JSON from MCP tools, and from shell commands like `gh api`, is minified, with every string and number kept exactly as written.
+**It shrinks MCP output without losing anything.** Pretty-printed JSON from MCP tools, and from shell commands like `gh api`, is minified, with every string and number kept exactly as written. A list of similar objects, like issues or search hits, is shown as a [TOON](https://toonformat.dev) table instead: field names once, then one comma-separated row per item. That's about half the size of minified JSON, and it's only used when it saves at least 20%.
+
+**It keeps what it cuts.** Trimmed shell output is saved whole to a file in the plugin's data folder, and the trim note gives the path, so Claude can grep it instead of running the command again. An MCP result over about 10k tokens is saved the same way: Claude sees the first 2k tokens and the path.
 
 **It remembers what broke, and what fixed it.** When a command fails, UTO notes the command and the error line, with paths and numbers blurred out so the same problem matches next time. If the same command later passes, it records what changed: a different command, or the files edited in between. Next time the same error shows up, Claude gets the old fix straight away instead of debugging from scratch. The lessons that came up most also show at the start of each new session in that project, as a short "known pitfalls" list. If a remembered fix is handed over and the same error comes straight back, that fix is dropped and the next one that works replaces it. One-off scripts (heredocs, `node -e`) aren't recorded, and a failure seen once and never again fades after 30 days. Anything that looks like a password or API key is removed before it's saved.
 
@@ -75,9 +77,9 @@ It also strips colour codes, collapses progress bars and folds repeated lines. I
 
 **It breaks retry loops.** When the same command fails with the same error 3 times in a session, Claude is told to stop and change the approach. At 5, it stops and asks you.
 
-**It won't read generated files whole.** Reading all of `node_modules`, a cache, a lockfile, a source map, a minified file or git-ignored build output costs thousands of tokens for little. UTO points Claude to Grep instead. List your own folders or files in a `.claudeignore` at the project root, in `.gitignore` syntax, and they're treated the same way. A Read with a line range still goes through.
+**It won't read generated files whole.** Reading all of `node_modules`, a cache, a lockfile, a source map, a minified file or git-ignored build output costs thousands of tokens for little. UTO points Claude to Grep instead. List your own folders or files in a `.claudeignore` at the project root, in `.gitignore` syntax, and they're treated the same way. A Read with a line range still goes through. A `grep -r` or `find` over the whole project, when it would also walk `node_modules` or `.venv`, is pointed to the Grep tool, `rg` or `--exclude-dir`.
 
-**It doesn't read the same file twice.** If Claude tries to read a whole file again that hasn't changed, it's told the content is still in its context. After an edit, a compaction, or in a subagent, the read goes through. A whole read of a file over about 15k tokens is stopped once too, with a pointer to Grep and line ranges. Both only stop the first try, so Claude can always get the file if it really needs it.
+**It doesn't read the same file twice.** If Claude tries to read a whole file again that hasn't changed, or one it just wrote, it's told the content is still in its context. After an edit, a compaction, or in a subagent, the read goes through. A whole read of a file over about 15k tokens is stopped once too, with an outline of its functions, classes and headings by line number, so Claude can read just the part it needs. Both only stop the first try, so Claude can always get the file if it really needs it.
 
 **It keeps answers short without cutting corners.** Claude's final reply is the result and what you need to act on: no recap of every step, no narrated reasoning. It's told to think as hard as the task needs, not harder, and to back "done" with the actual test or build result. If an answer still runs past about 350 words of prose (code doesn't count), the next prompt carries a one-line note to keep it shorter.
 
@@ -87,7 +89,7 @@ It also strips colour codes, collapses progress bars and folds repeated lines. I
 
 **It stays quiet the rest of the time.** The style reminder goes out every 4th prompt instead of every prompt, and subagents get three lines of instructions instead of a whole rulebook.
 
-**It shows what's bloating your setup.** `/uto audit` lists your plugins by how many tokens each one loads before you type. `/uto estimate` replays your own past sessions and tells you what UTO would have saved. Both only read; neither changes anything.
+**It shows what's bloating your setup.** `/uto audit` lists your plugins by how many tokens each one loads on every call, and how often you used each in the last 30 days. It also reads the skill list Claude Code really sent, so plugins added through the Claude app or your organization show up too. With your yes for each one, it turns off the unused ones (`settings.json` is backed up first). `/uto autocompact` makes Claude Code compact on its own at about 150k tokens (300k on a 1M window) instead of near a full window. `/uto estimate` replays your own past sessions and tells you what UTO would have saved.
 
 <br>
 
@@ -152,13 +154,14 @@ It doesn't measure shorter answers or smaller diffs. For those, caveman and pony
 | `/uto ultra` | As short as possible. |
 | `/uto off` | Turns it off. `stop uto` and `normal mode` work too. |
 | `/uto status` | Shows the current mode, and whether token-optimizer is running. |
-| `/uto audit` | Lists your plugins by the tokens each one loads at start-up. |
+| `/uto audit` | Lists your plugins by the tokens each one loads on every call and how often you used it; turns off the ones you pick. |
+| `/uto autocompact [N|off]` | Shows or sets the auto-compact threshold (% of the window). Asks before changing `settings.json`. |
 | `/uto lessons` | Lists what UTO has learned about this project. |
 | `/uto learn <note>` | Saves a note that shows at the start of future sessions here. |
 | `/uto forget <n>` | Removes lesson number n. `/uto forget all` removes them all. |
 | `/uto estimate` | Replays your past sessions and estimates the savings. |
 | `/uto gain` | Shows the savings measured on your machine, then token-optimizer's dashboard. |
-| `/uto doctor` | Checks the setup: running vs. installed version, data folder, overlapping plugins, lesson health. Read-only. |
+| `/uto doctor` | Checks the setup: running vs. installed version, data folder, overlapping plugins, lesson health, whether trimmed output really reaches Claude, the auto-compact threshold. Read-only. |
 
 Your mode is remembered between sessions. If another plugin already uses `/uto`, type `/ultimate-token-optimizer:uto` instead.
 
@@ -212,7 +215,7 @@ In one small JSON file per project, in the plugin's data folder on your machine.
 <summary><b>Is anything sent anywhere?</b></summary>
 <br>
 
-No. The hooks run locally, and `/uto audit`, `/uto estimate` and `/uto doctor` only read files on your machine. There are no dependencies and no network calls.
+No. The hooks run locally, and `/uto audit`, `/uto estimate` and `/uto doctor` only read files on your machine. Only `/uto audit` and `/uto autocompact` can change `~/.claude/settings.json`, after you say yes, with a backup. There are no dependencies and no network calls.
 
 </details>
 
@@ -236,8 +239,8 @@ No. The hooks run locally, and `/uto audit`, `/uto estimate` and `/uto doctor` o
  PostToolUseFailure ─────▶ memory.js          remember the failure; hand back a known fix; loop guard
  PreToolUse ─────────────▶ guard.js           destructive commands · secrets in files · generated-file
                                               reads · unchanged re-reads · big reads · stale-test deploys
- PostToolUse(Bash|PS) ───▶ trim-bash.js       trims long output before Claude reads it
- PostToolUse(mcp__*) ────▶ trim-mcp.js        minifies MCP output, losing nothing
+ PostToolUse(Bash|PS) ───▶ trim-bash.js       trims long output, saves the full copy · JSON as TOON
+ PostToolUse(mcp__*) ────▶ trim-mcp.js        minifies MCP output or TOON tables · big results to a file
  SubagentStart ──────────▶ subagent-start.js  three lines for subagents
                            rules.js           the rule text, levels and mode, in one place
 ```
@@ -276,6 +279,9 @@ claude plugin validate .         # manifest check
 - [x] Lossless shrinking of MCP output, and smaller `/compact` summaries with state re-injected afterwards
 - [x] Guards for destructive commands, secrets, retry loops and generated-file reads; a window-aware `/compact` nudge
 - [x] Re-read and big-read guards, tasks and edited files kept across `/compact`, shorter replies with proof of done
+- [x] TOON tables for JSON, cut output kept on disk, outlines for big files
+- [x] Repeat-output dedupe, passing-run summaries, library-frame and lockfile-diff folding, search guard
+- [x] Unused-plugin audit (including plugins from the Claude app), `/uto autocompact`, a check that trims reach Claude, redacted output files
 - [ ] Exact token counts in place of the characters ÷ 4 estimate
 
 <br>
@@ -287,6 +293,6 @@ UTO stands on other people's work:
 - The code rules are adapted from **[ponytail](https://github.com/DietrichGebert/ponytail)** by Dietrich Gebert (MIT).
 - **[token-optimizer](https://github.com/alexgreensh/token-optimizer)** by Alex Greenshpun does the measuring and caching. UTO calls it but doesn't include any of its code.
 - The idea of trimming shell output came from RTK (Rust Token Killer).
-- The guards, the loop guard, `.claudeignore` and the window-aware nudge adapt ideas from **[claude-god-mode](https://github.com/Itachi-1824/claude-god-mode)** (MIT), rewritten in plain Node.
+- The guards, the loop guard, `.claudeignore`, the window-aware nudge, and the output file, TOON and outline features (after the Context Mode, MCP Compressor and jCodeMunch tools it bundles) adapt ideas from **[claude-god-mode](https://github.com/Itachi-1824/claude-god-mode)** (MIT), rewritten in plain Node.
 
 See [`NOTICE`](NOTICE). UTO is released under the [MIT license](LICENSE).

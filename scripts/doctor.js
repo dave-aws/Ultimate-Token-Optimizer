@@ -82,7 +82,54 @@ function report() {
   const short = (s) => (s.length > 80 ? `${s.slice(0, 79)}…` : s);
   if (c) out.push(`  last check: \`${short(c.cmd)}\` ${c.ok ? 'passed' : 'FAILED'} ${new Date(c.at).toLocaleString('sv-SE').slice(0, 16)}${db.lastEdit > c.at ? ', files changed since' : ''}`);
 
+  out.push(...landing());
+  const ac = require('./autocompact').current();
+  out.push(ac.value ? `Auto-compact at ${ac.value}% of the window (${ac.where}).` : '  ? auto-compact runs only near a full window: /uto autocompact sets it earlier.');
   return out.concat(gain());
+}
+
+// Claude Code falls back to the raw output, silently, when a hook's replacement has the wrong shape.
+// So: trims the hooks recorded in the last LAND_DAYS, against UTO notes that reached the transcripts.
+// shortcut: counts notes, not individual trims; it catches a replacement that never lands, which is
+// the failure that matters.
+const LAND_DAYS = 7;
+const NOTE = /\[uto: (\d+ lines omitted|passed;|same output as|JSON shown as TOON|result is \d+ chars|\d+ progress\/pass lines|\d+ similar lines|\d+ more library frames|\.\/ is )/;
+function landing() {
+  const since = Date.now() - LAND_DAYS * 864e5;
+  const rows = [`${path.join(dataDir, 'uto-stats.jsonl')}.1`, path.join(dataDir, 'uto-stats.jsonl')]
+    .flatMap((f) => read(f).split('\n')).map((l) => { try { return JSON.parse(l); } catch { return null; } })
+    .filter((r) => r && r.t >= since);
+  if (!rows.length) return [];
+  const trims = { shell: 0, mcp: 0 }, seen = { shell: 0, mcp: 0 };
+  for (const r of rows) trims[r.src === 'mcp' ? 'mcp' : 'shell']++;
+  const projects = path.join(config, 'projects');
+  let dirs = [];
+  try { dirs = fs.readdirSync(projects); } catch { /* no logs */ }
+  for (const d of dirs) {
+    let files = [];
+    try { files = fs.readdirSync(path.join(projects, d)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
+    for (const f of files) {
+      const p = path.join(projects, d, f);
+      try { if (fs.statSync(p).mtimeMs < since) continue; } catch { continue; }
+      const names = new Map();
+      for (const line of read(p).split('\n')) {
+        if (!line.includes('"tool_use"') && !line.includes('"tool_result"')) continue;
+        let o;
+        try { o = JSON.parse(line); } catch { continue; }
+        for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
+          if (b.type === 'tool_use') names.set(b.id, b.name);
+          else if (b.type === 'tool_result' && NOTE.test(JSON.stringify(b.content))) {
+            const n = names.get(b.tool_use_id) || '';
+            if (/^(Bash|PowerShell)$/.test(n)) seen.shell++;
+            else if (n.startsWith('mcp__')) seen.mcp++;
+          }
+        }
+      }
+    }
+  }
+  return Object.keys(trims).filter((k) => trims[k]).map((k) => (seen[k]
+    ? `Replacements reach Claude: ${k} ${seen[k]} notes seen in transcripts for ${trims[k]} trims (last ${LAND_DAYS} days).`
+    : `  ! ${trims[k]} ${k} trims recorded in the last ${LAND_DAYS} days, but no UTO note reached a transcript: Claude Code may be rejecting the replacement shape. Report it with your Claude Code version.`));
 }
 
 console.log((args.includes('--gain') ? gain() : report()).join('\n'));

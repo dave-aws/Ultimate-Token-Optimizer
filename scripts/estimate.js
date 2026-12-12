@@ -85,7 +85,7 @@ function session(file) {
     } else if (o.type === 'user' && o.toolUseResult && typeof o.toolUseResult.stdout === 'string') {
       const r = o.toolUseResult;
       const id = (o.message?.content || []).find?.((b) => b.type === 'tool_result')?.tool_use_id;
-      const trimmed = trimResult(commands.get(id) || '', r);
+      const trimmed = trimResult(commands.get(id) || '', r, null, o.cwd);
       const before = (r.stdout || '').length + (r.stderr || '').length;
       const saved = trimmed ? tok(before - trimmed.stdout.length - trimmed.stderr.length) : 0;
       events.push({ kind: 'shell', before: tok(before), saved });
@@ -93,7 +93,7 @@ function session(file) {
       // MCP results, through the same function as hooks/trim-mcp.js.
       for (const b of o.message.content) {
         if (b.type !== 'tool_result' || !String(names.get(b.tool_use_id) || '').startsWith('mcp__')) continue;
-        const updated = trimMcp(b.content), before = mcpSize(b.content);
+        const updated = trimMcp(b.content, () => '<saved file>'), before = mcpSize(b.content);
         events.push({ kind: 'mcp', before: tok(before), saved: updated ? tok(before - mcpSize(updated)) : 0 });
       }
     }

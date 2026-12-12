@@ -2,6 +2,44 @@
 
 The first bullet of each version is what UTO tells you on the first prompt after updating.
 
+## 0.14.0
+- `/uto audit` finds the plugins you never use (including ones from the Claude app) and turns them off with your yes; `/uto autocompact` compacts at 150k instead of near a full window.
+- `/uto audit` counts each plugin's uses in the last 30 days of transcripts, and reads the skill list
+  Claude Code really sent, so plugins added through the Claude app, an account or an organization show
+  up with their per-call token cost. `--disable <id,id>` turns off local ones after your yes, with a
+  backup of settings.json.
+- `/uto autocompact` shows and, after your yes, sets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (75%, or 30% on a
+  1M window). Some Claude Code versions ignore it in settings.json; the command says how to check.
+- `/uto doctor` checks that trimmed output really reaches Claude: it compares the trims recorded in the
+  last 7 days with the UTO notes found in transcripts, per shell and MCP.
+- Output saved to `uto-out/` has real-looking secrets redacted first.
+
+## 0.13.0
+- Ten more savers: repeated output, passing test runs, library stack frames, lockfile diffs, blobs and build noise shrink to a line, and searches through node_modules are stopped.
+- The same command printing the same output again in a session gets one line instead (`# uto:raw` shows it).
+- A passing test or build run keeps its last 15 lines, the summary. Any error or warning line keeps the normal trim.
+- Stack frames inside libraries (node_modules, Node internals, site-packages, JDK, Kotlin, Rust std)
+  fold to the first frame plus a count; your own frames stay.
+- Runs of 4+ lines that differ only in numbers keep the first and last. Lines around errors stay.
+- base64 and other blobs over 300 chars become `[uto: N-char blob]`.
+- Docker BuildKit, Gradle, Maven and bundler progress lines join the noise list.
+- `git diff`, `git show` and `git log -p` drop hunks of lockfiles, minified files, source maps and snapshots.
+- Absolute paths under the working folder print as `./…`, with one legend line, when 5 or more appear.
+- `grep -r` and `find` from the project root are stopped when `node_modules`, `.venv`, `vendor`, `target`,
+  `.next` or `dist` is there, with the Grep tool, `rg` or `--exclude-dir` as the way through.
+- Reading a whole file right after writing it with Write is stopped once, since its content is in context.
+
+## 0.12.0
+- Leaner tool output: JSON lists become compact tables, big MCP results and cut shell output are saved to a file Claude can search, and big files come with an outline.
+- JSON from MCP tools and shell commands like `gh api` is shown as TOON tables (one header, one row per
+  item, nested fields as dotted columns) when that is at least 20% smaller than minified JSON. No data
+  is lost; numbers past 15 digits keep the JSON as written.
+- Trimmed shell output is saved whole to `uto-out/` in the plugin's data folder (newest 50, one day).
+  The trim note gives the path, so Claude greps the file instead of rerunning the command.
+- An MCP result over 40k chars (~10k tokens) is saved whole too. Claude sees the first 8k chars and the path.
+- The big-file guard now lists the file's definitions and headings with line numbers, so Claude
+  reads one range instead of the whole file.
+
 ## 0.11.0
 - Guards and leaner context: UTO now stops destructive commands, leaked secrets, retry loops and wasteful reads, and keeps answers shorter.
 - Destructive commands are denied until you confirm: `rm -rf` of `/`, `~` or `.`, `git reset --hard`
